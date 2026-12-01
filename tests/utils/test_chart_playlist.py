@@ -126,6 +126,40 @@ def item(video_id, title, section=cp.MAIN, rank=None, badge="", candidate=""):
 
 
 class AlignTest(unittest.TestCase):
+    def test_trailing_unlabelled_items_become_op_and_ed(self):
+        """用户 2026-12-01 的 #62：播放列表尾部两条没标注的曲子就是 OP / ED。
+
+        `メリー・レインは流浪わない`(nm8542912) 是 OP、`モノノケノモノ`(sm7775791) 是 ED，
+        画面里那张卡是 `OPENING NUMBER` 版式、标题又对不上，以前整行消失。
+        """
+        items = [item("sm1", "冠軍曲", cp.MAIN, 1),
+                 item("nm8542912", "メリー・レインは流浪わない"),
+                 item("sm7775791", "モノノケノモノ"),
+                 item("sm8590889", "E.F.B～恒久の氷結～")]
+        rows, stat = cp.align([], items, 20)
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual("OP", by_id["nm8542912"]["角标"])
+        self.assertEqual("OP", by_id["nm8542912"]["本周"])
+        self.assertEqual("ED", by_id["sm7775791"]["角标"])
+        self.assertNotIn("sm8590889", by_id, "只有前两条当 OP / ED，第三条仍然丢弃")
+        self.assertEqual(["OP", "ED"], list(stat["tail_badges"]))
+
+    def test_a_single_trailing_item_is_not_turned_into_op(self):
+        items = [item("sm1", "冠軍曲", cp.MAIN, 1), item("sm2", "解析失败的一首")]
+        rows, stat = cp.align([], items, 20)
+        self.assertEqual([], list(stat["tail_badges"]))
+        self.assertEqual(["sm1"], [row["id"] for row in rows])
+
+    def test_op_from_the_card_wins_over_the_tail_guess(self):
+        items = [item("sm1", "冠軍曲", cp.MAIN, 1),
+                 item("nm8542912", "メリー・レインは流浪わない", badge=cp.OP),
+                 item("sm7775791", "モノノケノモノ", badge=cp.ED)]
+        rows, stat = cp.align([], items, 20)
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual("OP", by_id["nm8542912"]["角标"])
+        self.assertEqual("ED", by_id["sm7775791"]["角标"])
+        self.assertEqual([], list(stat["tail_badges"]), "画面/播放列表已经标好了就不用猜")
+
     def test_ranks_come_from_the_playlist_not_the_pictures(self):
         # 画面把番外 1 位读成了「主榜 1 位」——对齐后必须是番外 1 位
         ocr = [{"本周": "1", "曲名": "UTAU三人娘でGO MY WAY!! 改", "得点": "9000"},

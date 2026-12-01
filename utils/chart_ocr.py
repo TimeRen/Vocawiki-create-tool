@@ -16,6 +16,7 @@
 对外只有三件事：`available()` / `read_card(图片字节)` / `parse_card(文本行)`。
 `parse_card()` 是纯函数，测试直接喂字符串即可。
 """
+import difflib
 import logging
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -34,6 +35,18 @@ NUMBER_LABELS = (
 LAST_LABELS = ("LAST WEEK", "前回", "上期", "先週", "先週順位")
 NEW_WORDS = ("new", "初", "—", "---", "-", "圏外", "圈外")
 MAX_RANK = 400
+# 卡片 / 整页表在每个数字下面还印着补正值（`×0.94` / `×20` / `×1.0`）。
+# 用户 2026-12-01：「识别的很多评论权重与视频不符」——那些值以前是**反推**出来的，
+# 而画面上本来就印着，抄下来就不用猜。
+WEIGHT_LABELS = (
+    (("COMMENT", "コメント", "评论"), "评论权重"),
+    (("MYLIST", "マイリスト", "收藏"), "收藏权重"),
+    (("VIEW", "再生"), "再生权重"),
+)
+# `×0.94` / `x0.94` / `*20` / `X20.0%`（画面上是 `×`，OCR 常读成 x / X / *）
+WEIGHT_RE = re.compile(r"[×xX*✕]\s*(\d{1,3}(?:\.\d{1,4})?)\s*%?")
+# 权重的合理范围：评论权重是「补正值」一般 0.5～1.0，收藏权重固定 20（2023 规则可到 30+）
+WEIGHT_RANGE = {"评论权重": (0.30, 1.20), "收藏权重": (5.0, 40.0), "再生权重": (0.5, 2.0)}
 
 _ENGINE = None
 _ENGINE_TRIED = False
@@ -241,7 +254,47 @@ def parse_card(lines: Sequence[str]) -> Dict[str, str]:
     last = _last_week(upper, joined)
     if last:
         card["上周"] = last
+    card.update(parse_weights(texts))
     return card
+
+
+def parse_weights(lines: Sequence[str]) -> Dict[str, str]:
+    """卡片 / 整页表上印着的补正值 → `{评论权重, 收藏权重, 再生权重}`。
+
+    版式是「标签一行 + `×0.94` 一行」，OCR 也常把两行并成 `COMMENT ×0.94`。
+    只认落在 `WEIGHT_RANGE` 里的值：读花的 `×20/4.26%` 这种混合串取第一个数即可。
+    """
+    texts = [str(line or "").strip() for line in lines or []]
+    found: Dict[str, str] = {}
+    for index, line in enumerate(texts):
+        upper = line.upper()
+        for labels, name in WEIGHT_LABELS:
+            if name in found:
+                continue
+            label = next((word for word in labels if _label_in(upper, word)), "")
+            if not label:
+                continue
+            tail = upper.split(label.upper(), 1)[1] if label.upper() in upper else ""
+            window = [tail] + texts[index + 1:index + 3]
+            value = _weight_in(window, name)
+            if value is not None:
+                found[name] = value
+    return found
+
+
+def _weight_in(candidates: Sequence[str], name: str) -> Optional[str]:
+    """从几行里挑出第一个合理权重（`×0.94` → `0.94`）。"""
+    low, high = WEIGHT_RANGE.get(name, (0.0, 1e9))
+    for text in candidates:
+        for match in WEIGHT_RE.finditer(str(text or "")):
+            try:
+                value = float(match.group(1))
+            except ValueError:
+                continue
+            if low <= value <= high:
+                return f"{value:.2f}".rstrip("0").rstrip(".") if value % 1 else f"{value:.0f}"
+    return None
+
 
 
 def _number_sequence(lines: Sequence[str]) -> List[int]:
@@ -283,8 +336,35 @@ def _rank_of(line: str) -> Optional[int]:
     return None
 
 
+def _plain_number(text: str) -> Optional[int]:
+    """纯数字行 → 数值；带补正值（`×0.95`）的行不算（那是权重，不是数量）。"""
+    if WEIGHT_RE.search(str(text or "")):
+        return None
+    return _number(text)
+
+
+def _label_in(line: str, label: str) -> bool:
+    """这一行是不是这个标签（容忍 OCR 读花：`MYLIST` 常被读成 `MVLIST` / `MYUST`）。"""
+    text = str(line or "").upper()
+    key = label.upper()
+    if key in text:
+        return True
+    compact = re.sub(r"[^A-Z]", "", text)
+    head = re.sub(r"[^A-Z]", "", key)
+    if not compact or not head:
+        return False
+    if len(head) >= 3 and head[:4] in compact:
+        return True
+    # 只差一两个字母的（`MVLIST` vs `MYLIST`）也算
+    return difflib.SequenceMatcher(None, head, compact[:len(head) + 2]).ratio() >= 0.7
+
+
 def _labelled_number(lines: Sequence[str], upper: str, labels: Sequence[str]) -> Optional[int]:
-    """`TOTAL 164` / `得点 164` / 分两行的 `TOTAL` + `164` 都要认。"""
+    """`TOTAL 164` / `得点 164` / 分两行的 `TOTAL` + `164` 都要认。
+
+    卡片上「标签 → 数字 → 补正值」是三行（`COMMENT` / `26` / `×0.95`），所以往后看数字时
+    必须跳过补正值行 —— 否则 `COMMENT` 会把 `×0.95` 当成评论数（实测读成 95）。
+    """
     for label in labels:
         key = label.upper()
         pattern = re.escape(key) + r"\s*[:：]?\s*([\d][\d,，]*)"
@@ -292,15 +372,19 @@ def _labelled_number(lines: Sequence[str], upper: str, labels: Sequence[str]) ->
         if match:
             return _number(match.group(1))
         for index, line in enumerate(lines):
-            if key in line.upper():
-                rest = line.upper().split(key, 1)[1]
-                value = _number(rest)
-                if value is not None:
-                    return value
-                if index + 1 < len(lines):
-                    nxt = _number(lines[index + 1])
-                    if nxt is not None and len(str(lines[index + 1]).strip()) <= 8:
-                        return nxt
+            if not _label_in(line, label):
+                continue
+            rest = str(line).upper().split(key, 1)[1] if key in str(line).upper() else ""
+            value = _plain_number(rest)
+            if value is not None:
+                return value
+            for offset in range(index + 1, min(index + 4, len(lines))):
+                candidate = lines[offset]
+                if _plain_number(candidate) is None:
+                    continue                         # 补正值行 / 文字行，继续往后看
+                if len(str(candidate).strip()) > 8:
+                    break
+                return _plain_number(candidate)
     return None
 
 
@@ -365,6 +449,33 @@ def read_card(image: bytes) -> Dict[str, str]:
     return parse_card(read_text(image))
 
 
+def numbers_crop(image: bytes, scale: int = 3, box=(0.55, 0.20, 1.0, 0.85)) -> bytes:
+    """把一屏右侧那一竖列（名次卡片 / 整页表的数字区）裁出来并放大 → JPEG。
+
+    用户 2026-12-01：「不要再一次次让我重修」—— 整屏缩到 1280 宽之后，`×0.94` 这种小字
+    基本读不出来；重读时只裁数字区、放大 3 倍，本地 OCR 与 AI 都能看清。
+    裁不出来（Pillow 没装 / 图片坏了）就原样返回，调用方照旧整屏读。
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except Exception:                            # noqa: BLE001 - 没装 Pillow 就整屏读
+        return image
+    try:
+        opened = Image.open(io.BytesIO(image)).convert("RGB")
+    except Exception:                            # noqa: BLE001 - 不是图片
+        return image
+    width, height = opened.size
+    left, top, right, bottom = box
+    crop = opened.crop((int(width * left), int(height * top),
+                        int(width * right), int(height * bottom)))
+    crop = crop.resize((crop.width * scale, crop.height * scale))
+    buffer = io.BytesIO()
+    crop.save(buffer, format="JPEG", quality=92)
+    return buffer.getvalue()
+
+
 def read_card_lines(image: bytes) -> Tuple[Dict[str, str], List[str]]:
     """一张 JPEG → `(卡片数据, OCR 文本行)`（文本行用来跟播放列表标题配对）。"""
     lines = read_text(image)
@@ -372,4 +483,5 @@ def read_card_lines(image: bytes) -> Tuple[Dict[str, str], List[str]]:
 
 
 __all__ = ["available", "engine", "reset_engine", "read_text", "read_card", "read_card_lines",
-           "parse_card", "is_complete", "is_usable", "MAX_RANK"]
+           "parse_card", "parse_weights", "numbers_crop", "is_complete", "is_usable", "MAX_RANK",
+           "WEIGHT_RANGE"]

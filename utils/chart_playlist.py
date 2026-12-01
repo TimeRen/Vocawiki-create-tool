@@ -1,4 +1,4 @@
-"""官方播放列表页（`blog-entry-N.html`）→ 这一期到底有哪些行、编号是多少。
+﻿"""官方播放列表页（`blog-entry-N.html`）→ 这一期到底有哪些行、编号是多少。
 
 用户 2026-11-16 的两轮反馈把口径定死了：
 
@@ -300,6 +300,35 @@ def must_have(item: dict) -> bool:
     return bool(item.get("rank") or item.get("badge") or item.get("candidate") == TOPIC)
 
 
+# 播放列表尾部既没有名次也没有角标的条目，按出现顺序最多补成 OP / ED 两条。
+# 用户 2026-12-01 的 #62：`メリー・レインは流浪わない`(nm8542912) 是 OP、
+# `モノノケノモノ`(sm7775791) 是 ED，播放列表里这两条**完全没有标注**、画面也匹配不上
+# （片头那张卡是 `OPENING NUMBER` 版式，卡片标题和播放列表标题对不上），整行就这么丢了。
+TAIL_BADGES = (OP, ED)
+
+
+def _tail_op_ed(items: Sequence[dict]) -> Dict[int, str]:
+    """找出「播放列表尾部的 OP / ED」→ `{条目下标: "OP"/"ED"}`。
+
+    只在**尾部连续**、既没有名次也没有角标、也不是 TOPIC 候选的条目 ≥2 条时才启用，
+    并且只补前两条（#62 的第三条 `E.F.B～恒久の氷結～` 仍然丢弃）。这样既不会把
+    「解析失败没拿到名次」的普通曲误标成 OP，也能覆盖「画面读不出来」的情况。
+    """
+    tail: List[int] = []
+    for index in range(len(items) - 1, -1, -1):
+        item = items[index]
+        if item.get("section") == DROP or not item.get("video_id"):
+            continue
+        if item.get("rank") or item.get("badge") or item.get("candidate") == TOPIC:
+            break
+        tail.append(index)
+    if len(tail) < len(TAIL_BADGES):
+        return {}
+    tail.reverse()
+    return {index: TAIL_BADGES[position] for position, index in enumerate(tail[:len(TAIL_BADGES)])}
+
+
+
 def _rank_number(row: dict) -> Optional[int]:
     """这一行的名次（纯数字才算，`OP` 这类返回 None）。"""
     return rank_number(row.get("本周"))
@@ -313,6 +342,11 @@ def _score_of(key: str, other: str) -> float:
         return 1.0
     if key in other or other in key:
         return min(len(key), len(other)) / max(len(key), len(other))
+    # 短标题之间别用模糊相似度：`magnetカバー` 与 `Melt` 的 ratio 有 0.6，
+    # 会把两首完全不同的曲子并成一行（用户 2026-12-01 的 #62 第 7 名就被贴上了 TOPIC）。
+    short, long = sorted((len(key), len(other)))
+    if short < 3 or short / float(long) < 0.5:
+        return 0.0
     return difflib.SequenceMatcher(None, key, other).ratio()
 
 
@@ -339,14 +373,20 @@ def _matching_rows(item: dict, rows: Sequence[dict], used: set) -> List[dict]:
 
 
 def _merge_rows(targets: Sequence[dict]) -> dict:
-    """把同一首曲子的几行并成一行：名次取「有号码的那行」，其余字段非空优先。"""
+    """把同一首曲子的几行并成一行：名次取「有号码的那行」，其余字段非空优先。
+
+    角标只认**最匹配的那一行**：第二张卡常常是别的段的（实测 #62 第 7 名 `magnet` 被
+    模糊匹配到 TOPIC 段的 `Melt`，于是第 7 名被贴上了绿边、排进 TOPIC 区）。
+    """
     ranked = [row for row in targets if _rank_number(row) is not None]
     order = ranked + [row for row in targets if _rank_number(row) is None]
     merged: dict = {}
-    for row in order:
+    for index, row in enumerate(order):
         for name, value in row.items():
             if value in (None, "") or str(value).strip() == "":
                 continue
+            if name == "角标" and index > 0:
+                continue                          # 只认第一个（最像的那张卡）的角标
             if not str(merged.get(name) or "").strip():
                 merged[name] = value
     return merged
@@ -371,13 +411,23 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
     """
     ocr_rows = [row for row in rows or [] if isinstance(row, dict)]
     stat: Dict[str, object] = {"dropped": [], "missing": [], "kept_topic": [], "merged": 0,
-                               "unread_topics": [], "badges_cleared": 0}
+                               "unread_topics": [], "badges_cleared": 0, "tail_badges": []}
     used: set = set()
     merged_rows: List[dict] = []
     history_seen = 0
+    tail_badges = _tail_op_ed(items or [])
+    if tail_badges:
+        stat["tail_badges"] = [tail_badges[index] for index in sorted(tail_badges)]
+        logging.info("榜单：播放列表尾部有%d条没有标注的曲子，按顺序补成%s（画面读不到"
+                     "OPENING/ENDING NUMBER时才这么做）", len(tail_badges),
+                     "/".join(str(name) for name in stat["tail_badges"]))
     for index, item in enumerate(items or []):
         if not wanted(item, limit):
             continue
+        item = dict(item)
+        if index in tail_badges and not item.get("badge"):
+            item["badge"] = tail_badges[index]
+            item["rank"] = tail_badges[index]
         targets = _matching_rows(item, ocr_rows, used)
         if not targets and not must_have(item):
             continue

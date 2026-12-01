@@ -230,6 +230,8 @@ class ChartWork:
     frames: int = 0            # 识别时用了几帧
     source: str = ""           # 榜单视频是怎么找到的
     from_cache: bool = False   # 是不是直接沿用上次的识别结果
+    # 数字自检结果（`chart_recognize.recognize` 填）：`{checked, passed, left, ...}`
+    numbers_report: dict = field(default_factory=dict)
 
     @property
     def title(self) -> str:
@@ -250,6 +252,9 @@ class ChartWork:
         extra = sum(1 for row in self.rows if str(row.section or "").strip() == "番外")
         if extra:
             parts.append(f"{extra}行在番外榜")
+        report = self.numbers_report or {}
+        if report.get("checked"):
+            parts.append(f"数字校验{report.get('passed', 0)}/{report['checked']}通过")
         return " · ".join(parts)
 
 
@@ -470,11 +475,15 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
                                                    end * duration, duration=duration)
 
         try:
+            numbers_report: dict = {}
             recognized = chart_recognize.recognize(
                 frames, spec, index, batch=cfg.ai_batch, extra=cfg.ai_prompt,
                 progress=report, main_limit=int(cfg.main_limit or 0),
                 playlist=work.playlist or None, duration=duration, refetch=refetch,
-                parallel=int(getattr(cfg, "ai_parallel", 1) or 1))
+                parallel=int(getattr(cfg, "ai_parallel", 1) or 1),
+                rule=str(work.rule or ""), numbers_report=numbers_report)
+            if numbers_report.get("checked"):
+                work.numbers_report = numbers_report
         except ui.RunCancelled:
             raise
         except Exception as error:                       # noqa: BLE001 - 别让整轮白跑

@@ -551,6 +551,28 @@ QUOTED_SONG_RE = re.compile(r"^[^『「]{0,16}[『「](?P<title>[^』」]{2,60})
 ONE_BRACKET_RE = re.compile(r"^[^『]{0,12}?\d+\s*人で\s*[『](?P<title>[^』]{2,60})[』]\s*$")
 # `A×B・X`：左边是歌姬组合，右边才是曲名（`teto kasane×komemitsu・時の足音`）
 VOCALIST_MIX_RE = re.compile(r"^[^\n・]{0,40}[×][^\n・]{0,40}・(?P<title>[^\n・]{2,80})$")
+# `Xの「Y」`：`Mac音ナナの「ナナ ナナ★ナイトフィーバー」` → `ナナ ナナ★ナイトフィーバー`
+NO_QUOTED_RE = re.compile(r"^[^『「]{1,24}?の\s*[『「](?P<title>[^』」]{2,60})[』」]\s*$")
+# `A - B`：左边是英字 / 假名歌手名（`Kurumi Reita - Melt` → `Melt`）
+DASH_TITLE_RE = re.compile(r"^(?P<left>[A-Za-z][A-Za-z0-9_.·\s]{1,30}?)\s*[-–—]\s*"
+                           r"(?P<title>[^\s\-–—][^\n]{1,60})$")
+# `…でオリジナル曲：Y`（`和音マコでオリジナル曲：私と黒メガネと。`）
+DE_ORIGINAL_RE = re.compile(r"^.{2,40}?で\s*(?:オリジナル曲|オリジナル)\s*[:：]\s*"
+                            r"(?P<title>[^\n]{2,60})$")
+# `Xオリジナル曲「Y」`（`テトミクリンレンオリジナル曲「星が弧を描くように」`）
+ORIGINAL_QUOTED_RE = re.compile(r"^[^\n『「]{2,30}?(?:オリジナル曲|オリジナル)\s*[『「]"
+                                r"(?P<title>[^』」]{2,60})[』」]\s*(?:【[^】]*】)?\s*$")
+# `[UTAU]歌手名 曲名`：方括号里是引擎、接着是歌手、空格后才是曲名
+BRACKET_ARTIST_RE = re.compile(r"^\[(?:UTAU|VOCALOID|ボカロ|VOICEROID)\]\s*"
+                               r"(?P<artist>[^\s]{1,24})\s+(?P<title>[^\n]{2,60})$")
+# 同一个句式但歌手名带空格（`[UTAU]犬音 へいわ 耳のあるロボットの唄`）
+BRACKET_ENGINE_RE = re.compile(r"^\[(?:UTAU|VOCALOID|ボカロ|VOICEROID)\]\s*(?P<rest>[^\n]{2,80})$")
+# 曲名尾部的噪声：`（一番のみ）`、`(ry 画質修正版`
+TITLE_TAIL_NOISE_RES = (
+    re.compile(r"\s*[（(]\s*(?:一番のみ|ワンコーラス|short|フル|full)\s*[）)]\s*$", re.I),
+    re.compile(r"\s*\((?:ry)[^)]*\)?\s*.*$", re.I),
+    re.compile(r"\s*・カバー\s*$"),
+)
 
 
 def _unwrap_quotes(text: str) -> str:
@@ -586,14 +608,79 @@ def clean_song_title(text: str) -> str:
     stripped = SPACE_RE.sub(" ", SONG_BRACKET_RE.sub(" ", raw)).strip() or raw
     stripped = _unwrap_quotes(stripped)
     without_cover = SPACE_RE.sub(" ", COVER_TOKEN_RE.sub(" ", stripped)).strip()
-    return _trim_to_song_title(without_cover or stripped) or without_cover or stripped
+    trimmed = _trim_to_song_title(without_cover or stripped) or without_cover or stripped
+    return _strip_title_tail(trimmed)
+
+
+def _strip_title_tail(text: str) -> str:
+    """去掉曲名尾部的版式噪声（`（一番のみ）`、`(ry 画質修正版`、`・カバー`）。"""
+    raw = str(text or "").strip()
+    for _round in range(3):                      # 可能连着好几段噪声
+        before = raw
+        for pattern in TITLE_TAIL_NOISE_RES:
+            raw = pattern.sub("", raw).strip()
+        if raw == before:
+            break
+    return raw or str(text or "").strip()
+
+
+def _bracket_artist_title(text: str) -> str:
+    """`[UTAU]歌手名 曲名` → 曲名（歌手名可能有空格，也可能在歌姬表里）。
+
+    `[UTAU]犬音 へいわ 耳のあるロボットの唄`：先按歌姬表找最长的前缀（`犬音 へいわ`），
+    找不到再看版式 —— 这类标题是「引擎 + 歌手 + 曲名」，所以歌手带空格时可以取最后一段；
+    只剩一段（`[UTAU]夜を越えてゆく オリジナル曲`，`オリジナル曲` 是版式词）时那一段就是曲名。
+    """
+    match = BRACKET_ENGINE_RE.match(str(text or "").strip())
+    if not match:
+        return ""
+    rest = match.group("rest").strip()
+    if not rest:
+        return ""
+    pieces = [piece for piece in rest.split(" ") if piece]
+    while len(pieces) > 1 and pieces[-1].lower() in NON_VOCALIST_TAGS:
+        pieces.pop()
+    if not pieces:
+        return ""
+    try:
+        known = vocalist_lookup()
+    except Exception:                            # noqa: BLE001 - 名字表读不出来就按版式切
+        known = {}
+    for count in range(min(3, len(pieces) - 1), 0, -1):
+        candidate = " ".join(pieces[:count])
+        if title_match_key(candidate) in known:
+            title = " ".join(pieces[count:]).strip()
+            if len(title) >= 2:
+                return _compact_title(title)
+    if len(pieces) == 1:
+        return _compact_title(pieces[0]) if len(pieces[0]) >= 3 else ""
+    # 歌手名没在表里：这类标题是「引擎 + 歌手 + 曲名」，歌手通常是开头一两个短词
+    # （`犬音 へいわ 耳のあるロボットの唄`），把开头的短词逐个剥掉。
+    remaining = list(pieces)
+    while len(remaining) > 1 and len(remaining[0]) <= 4 and len(" ".join(remaining[1:])) >= 4:
+        remaining.pop(0)
+    if len(remaining) != len(pieces):
+        title = " ".join(remaining).strip()
+        if len(title) >= 2:
+            return _compact_title(title)
+    return ""
 
 
 def _trim_to_song_title(text: str) -> str:
-    """`「X」/歌姬`、`前缀「X」（歌姬）`、`A×B・X`、`前缀N人で『X』` → `X`（取不出来返回空串）。"""
+    """`「X」/歌姬`、`前缀「X」（歌姬）`、`A×B・X`、`前缀N人で『X』`、`Xの「Y」`、
+    `A - B`、`…でオリジナル曲：Y`、`Xオリジナル曲「Y」`、`[UTAU]歌手 曲名` → `X`。
+
+    取不出来返回空串（调用方原样保留原文）。
+    """
     raw = str(text or "").strip()
+    by_engine = _bracket_artist_title(raw)
+    if by_engine:
+        return by_engine
     for pattern, minimum in ((SLASH_TITLE_RE, 1), (QUOTED_SONG_RE, 2),
-                             (VOCALIST_MIX_RE, 2), (ONE_BRACKET_RE, 2)):
+                             (VOCALIST_MIX_RE, 2), (ONE_BRACKET_RE, 2),
+                             (NO_QUOTED_RE, 2), (DE_ORIGINAL_RE, 2),
+                             (ORIGINAL_QUOTED_RE, 2),
+                             (DASH_TITLE_RE, 2)):
         match = pattern.match(raw)
         if not match:
             continue
@@ -654,6 +741,18 @@ NON_VOCALIST_TAGS = frozenset((
     "utau", "vocaloid", "ボカロ", "新音源", "音源配布", "手描き", "手書き", "pv", "mmd",
     "full", "fullver", "フル", "short", "本家", "替え歌", "アレンジ", "remix",
 ))
+# 认不出歌姬时**不要**硬转罗马字的词：它们不是人名，是「合成音声的总称 / 版式词」。
+# 用户 2026-12-01 的 #62：`トークロイド` 被转成 `Tookuroido`、`テニミュ` 被转成 `Tenimyu`，
+# 条目里成了看不懂的垃圾。
+JUNK_VOCALIST_WORDS = frozenset((
+    "トークロイド", "ボクロイド", "ボーカロイド", "ボカロ", "ロイド", "テニミュ",
+    "っぽいど", "ぼいすろいど", "うたう", "かばー", "からおけ", "そのた", "ふめい",
+    "しんおんげん", "おんげん", "オリジナル", "カバー",
+    # 以前「硬转罗马字」造出来的那些垃圾（旧缓存里还留着，读进来也要认得出）
+    "tookuroido", "tenimyu", "bokaroido", "ramuppoido", "ramuppoi-do",
+))
+# 「…っぽいど」结尾的一律不是歌手名（`らむっぽいど` / `デフォっぽいど`）
+JUNK_NAME_SUFFIXES = ("っぽいど", "ロイド")
 
 
 def vocalists_from_tags(tags: Sequence[str]) -> str:
@@ -692,11 +791,27 @@ def _romaji_name(name: str) -> str:
     return result if result and result != name and " " not in result else ""
 
 
+def _is_junk_name(name: str) -> bool:
+    """`トークロイド` / `テニミュ` 这种「不是人名」的写法（歌姬、P主 都要过滤）。"""
+    text = str(name or "").strip().strip("【】[]()（）")
+    if not text:
+        return True
+    key = title_match_key(text)
+    if key in JUNK_VOCALIST_WORDS or text.lower() in JUNK_VOCALIST_WORDS:
+        return True
+    return any(text.endswith(suffix) for suffix in JUNK_NAME_SUFFIXES)
+
+
 def normalize_vocalists(text: str) -> str:
     """把「歌姬」这一格归一成站上写法：`重音テト、初音ミク` → `重音Teto、初音未来`。
 
     顺序：用户手填过的（`user_dict`）→ `name_converter` 的表（含 `Category:UTAU角色歌曲`
-    生成的那份）→ 片假名转罗马字兜底 → 实在认不出就原样保留（不瞎改）。
+    生成的那份）→ 片假名转罗马字兜底 → 实在认不出就**原样保留**（不瞎改）。
+
+    用户 2026-12-01：「识别的歌姬是垃圾（`Tookuroido` / `Tenimyu`）」—— 所以现在：
+    * 表里认不出的**纯假名**不再硬转罗马字（`トークロイド`、`テニミュ` 保持日文）；
+    * 只有「汉字 + 假名」这种站上惯用写法才转（`呗音ウタ` → `呗音Uta`）；
+    * `JUNK_VOCALIST_WORDS` 里的词直接丢掉（它们根本不是歌姬）。
     """
     raw = str(text or "").strip()
     if not raw:
@@ -706,16 +821,31 @@ def normalize_vocalists(text: str) -> str:
     found: List[str] = []
     for piece in re.split(r"[、,，/／]+", raw):
         name = piece.strip(" 　")
-        if not name:
+        if not name or _is_junk_name(name):
             continue
         value = (user_dict.lookup_vocalist(name)
                  or name_converter.name_to_chinese(name)
                  or name)
         if value == name:
-            value = _romaji_name(name) or name
-        if value not in found:
+            value = _romaji_if_mixed(name) or name
+        if value and value not in found:
             found.append(value)
     return "、".join(found)
+
+
+def _romaji_if_mixed(name: str) -> str:
+    """只有「汉字 + 假名」才转罗马字（`呗音ウタ` → `呗音Uta`）；纯假名原样返回空串。
+
+    纯假名的名字（`トークロイド` / `テニミュ` / `らむっぽいど`）转出来的是
+    `Tookuroido` / `Tenimyu` / `Ramuっぽいど` 这种没人认识的字符串，
+    用户 2026-12-01 点名说这是垃圾 —— 宁可保留日文原名。
+    """
+    text = str(name or "").strip()
+    if not KATAKANA_RE.search(text):
+        return ""
+    if not re.search(r"[\u4e00-\u9fff]", text):
+        return ""                                # 纯假名：不转
+    return _romaji_name(text)
 
 
 def vocalists_from_title(title: str) -> str:
@@ -758,6 +888,41 @@ def first_vocalist(text: str) -> str:
         if piece.strip():
             return piece.strip()
     return ""
+
+
+UPLOADER_BRACKET_RE = re.compile(r"[【\[（(][^】\]）)]*[】\]）)]")
+
+
+def clean_producer(name: object, vocalist: object = "") -> str:
+    """n 站的上传者 → `P主`；明显不是 P主的丢掉。
+
+    用户 2026-12-01 的 #62 实测：上传者这一格常常是错的东西 ——
+    `【Teto Kasane】`（其实是歌姬）、`スピカ`（歌姬名）、`デフォ姉妹 デフォ子`（两个歌姬）。
+    规则：去掉 `【…】` 之类的括号内容；与 `歌姬` 相同、或是歌姬名、或落在
+    `JUNK_VOCALIST_WORDS` 里的，一律当作没有 P主（留空总比写错好）。
+    """
+    text = str(name or "").strip()
+    if not text:
+        return ""
+    stripped = UPLOADER_BRACKET_RE.sub(" ", text).strip()
+    stripped = SPACE_RE.sub(" ", stripped).strip()
+    if not stripped:
+        return ""                                # 整格只有 `【Teto Kasane】` 这种，扔掉
+    if _is_junk_name(stripped):
+        return ""
+    vocalist_text = str(vocalist or "").strip()
+    if vocalist_text:
+        wanted = {title_match_key(piece) for piece in re.split(r"[、,，/／]+", vocalist_text)
+                  if piece.strip()}
+        if title_match_key(stripped) in wanted:
+            return ""
+    try:
+        known = vocalist_lookup()
+    except Exception:                            # noqa: BLE001
+        known = {}
+    if title_match_key(stripped) in known:
+        return ""                                # 这一格其实是歌姬
+    return stripped
 
 
 COVER_WORDS = ("カバー", "歌ってみた", "歌ってもら", "歌わせて", "トレス", "翻唱", "covered by",
@@ -875,7 +1040,7 @@ def fill_row(row: dict, search: bool = True,
     if not str(row.get("时间") or "").strip() and info.get("date_jst"):
         row["时间"] = format_row_time(info["date_jst"])
     if not str(row.get("P主") or "").strip():
-        row["P主"] = info.get("uploader") or ""
+        row["P主"] = clean_producer(info.get("uploader") or "", row.get("歌姬"))
     if not str(row.get("歌姬") or "").strip():
         row["歌姬"] = (vocalists_from_tags(info.get("tags") or [])
                       or vocalists_from_title(info.get("title") or ""))

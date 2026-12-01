@@ -1,4 +1,4 @@
-"""榜单视频识别：把周刊视频里的每一张名次卡片交给多模态模型抄成表格。
+﻿"""榜单视频识别：把周刊视频里的每一张名次卡片交给多模态模型抄成表格。
 
 用户 2026-11-15 的要求是「下载榜单的 niconico 视频并根据识别视频填写相关数据」，
 所以数据来源是**画面**（再生 / コメント / マイリスト 这些是**当周统计值**，现在的
@@ -46,7 +46,7 @@ PROMPT = """\
  "rows": [
   {{"标签": null, "本周": 1, "曲名": "曲名原文", "P主": "P名", "歌姬": null, "角标": null,
     "得点": 12759, "再生": 5358, "评论": 146, "收藏": 363, "点赞": null,
-    "上周": null, "走势": null}}
+    "评论权重": 0.94, "收藏权重": 20, "上周": null, "走势": null}}
 ]}}
 
 规则：
@@ -74,6 +74,9 @@ PROMPT = """\
 10. 「收藏」是 マイリスト 数；「点赞」是 いいね 数（2023 年后的新版视频才有）；
     「上周」是卡片左下角的「先週／上期」那一行：写着 `上期：new!!`（或 `NEW`）就是新曲，
     「上周」写 null；写着 `上期：32位` 就写 32。「走势」不用管（程序 / 模板自己算箭头）。
+    **每个数字下面还印着一行补正值**（`COMMENT` 下面 `×0.94`、`MYLIST` 下面 `×20`、
+    `VIEW` 下面 `×1.0`）：请把它们照抄到「评论权重」「收藏权重」「再生权重」里
+    （只写数字，`×0.94` 写 0.94、`×20` 写 20）。**这是画面上的原文，绝不能自己算。**
 11. 同一个名次在多张图里都出现时，合并成一条（信息最全的那条）。
 12. 一张图里可能出现多行（末尾常有整页排名表），也可能只有一行的一部分 —— 看到什么抄什么。
 13. 整批图都属于同一段（例如全在番外榜）时，顶层的 `section` 写 `"番外"` / `"history"` /
@@ -137,6 +140,14 @@ KEY_ALIASES = {
     "comment": "评论", "评论": "评论", "コメント": "评论", "comments": "评论",
     "mylist": "收藏", "收藏": "收藏", "マイリスト": "收藏", "マイリス": "收藏",
     "like": "点赞", "点赞": "点赞", "いいね": "点赞", "likes": "点赞",
+    # 画面上印着的补正值（`COMMENT ×0.94` / `MYLIST ×20`）：用户 2026-12-01 要求直接抄，
+    # 不要再反推（反推出来的权重和视频对不上）
+    "评论权重": "评论权重", "commentweight": "评论权重", "commentrate": "评论权重",
+    "コメント補正": "评论权重", "補正值": "评论权重", "commentw": "评论权重",
+    "收藏权重": "收藏权重", "mylistweight": "收藏权重", "mylistrate": "收藏权重",
+    "マイリスト補正": "收藏权重", "mylistw": "收藏权重",
+    "再生权重": "再生权重", "viewweight": "再生权重", "viewrate": "再生权重",
+    "点赞权重": "点赞权重", "likeweight": "点赞权重",
     "last": "上周", "上周": "上周", "先週": "上周", "previous": "上周", "前回": "上周",
     "上期": "上周", "上一期": "上周", "上週": "上周", "先周": "上周",
     "trend": "走势", "走势": "走势", "rate": "rate", "前週比": "rate",
@@ -151,7 +162,8 @@ KEY_ALIASES = {
     "bottom_column": "角标", "角标文字": "角标",
 }
 COLUMN_ORDER = ("本周", "曲名", "P主", "歌姬", "得点", "再生", "评论", "收藏", "点赞",
-                "上周", "走势", "rate", "小节", "角标")
+                "上周", "走势", "rate", "小节", "角标",
+                "评论权重", "收藏权重", "再生权重")
 # 小节：空字符串＝主榜，`番外`＝加场榜单
 SECTION_MAIN = ""
 SECTION_EXTRA = "番外"
@@ -192,7 +204,13 @@ BADGE_ALIASES = {
     "往期回顾": "HISTORY", "历史": "HISTORY",
     "op": "OP", "o p": "OP", "オープニング": "OP", "オープニング曲": "OP", "片头曲": "OP",
     "ed": "ED", "e d": "ED", "エンディング": "ED", "エンディング曲": "ED", "片尾曲": "ED",
+    # 卡片左上角那行版式小字（用户 2026-12-01 的 #62 实测：OP 卡印 `OPENING NUMBER`、
+    # ED 卡印 `ENDING NUMBER`）—— 有它就不用再靠「播放列表尾部猜」
+    "opening number": "OP", "openingnumber": "OP", "opening num": "OP",
+    "ending number": "ED", "endingnumber": "ED", "ending num": "ED",
 }
+# `OPENING NUMBER` / `ENDING NUMBER`（OCR 常读成 `OPENINGNUME` / `ENDINGNUMBER`）
+OP_ED_LABEL_RE = re.compile(r"\b(OPENING|ENDING)\s*NUM", re.I)
 # 一批图能读出的行数不固定（一张卡片可能跨两批），给够输出预算
 MAX_TOKENS = 4096
 NUMBER_RE = re.compile(r"^\s*(-?\d[\d,]*)\s*$")
@@ -309,6 +327,10 @@ def normalize_badge(value: object) -> str:
     name = BADGE_ALIASES.get(key, BADGE_ALIASES.get(key.replace(" ", ""), ""))
     if name in BADGE_NAMES:
         return name
+    # `OPENING NUMBER` / `ENDING NUMBER`（OCR 常把中间的空格吃掉、还会截断成 `OPENINGNUME`）
+    match = OP_ED_LABEL_RE.search(text)
+    if match:
+        return "OP" if match.group(1).upper().startswith("OPEN") else "ED"
     for alias, badge in BADGE_ALIASES.items():
         if alias and alias in key:
             return badge if badge in BADGE_NAMES else ""
@@ -798,12 +820,15 @@ def _borrow_ranks(rows: Sequence[dict], limit: int = 0,
 
 
 def derive_weights(rows: Sequence[dict]) -> None:
-    """按站上的计分公式反推权重（只补缺，已有的不动）。
+    """按站上的计分公式反推权重（**只补缺**，已有的不动）。
 
     * 2008 规则：`得点 = 再生 + 评论×评论权重 + 收藏×20`，收藏权重固定 20；
     * 2023 规则：`得点 = 再生 + 评论×评论权重 + (收藏+点赞)×收藏权重`，
-      收藏权重与点赞权重相同，`再生权重` 恒为 1.00。评论权重没读到时按 1.00 算 ——
-      评论数通常远小于收藏数，误差只落在小数点后第二位。
+      收藏权重与点赞权重相同，`再生权重` 恒为 1.00。
+
+    用户 2026-12-01：「识别的评论权重与视频不符」—— 反推出来的值会和画面上印的对不上，
+    所以现在**优先用画面上抄下来的（`评论权重` 已存在就不动）**，这里只补真正缺的，
+    并且把结果限制在合理范围内（以前算出过 `-17.83`）。
     """
     for row in rows or []:
         score = _number(row.get("得点"))
@@ -817,15 +842,159 @@ def derive_weights(rows: Sequence[dict]) -> None:
             row["再生权重"] = "1.00"
         weight = _number(row.get("评论权重"))
         if comment and weight is None and like is None and mylist is not None:
-            row["评论权重"] = _round((score - view - mylist * 20) / comment)
+            row["评论权重"] = _round(_clamp((score - view - mylist * 20) / comment,
+                                           *WEIGHT_BOUNDS["评论权重"]))
         if (mylist or like) and like is not None:
             if not row.get("收藏权重"):
                 used = weight if weight is not None else 1.0
                 total = (mylist or 0) + (like or 0)
                 if total:
-                    value = _round((score - view - comment * used) / total)
+                    value = _round(_clamp((score - view - comment * used) / total,
+                                          *WEIGHT_BOUNDS["收藏权重"]))
                     row["收藏权重"] = value
                     row["点赞权重"] = value
+
+
+# 权重的合理范围（画面上印的那些值都在里面；超出就是读错了）
+WEIGHT_BOUNDS = {"评论权重": (0.30, 1.20), "收藏权重": (5.0, 40.0),
+                 "再生权重": (0.5, 2.0), "点赞权重": (5.0, 40.0)}
+# 校验和的容差：印刷都是整数、权重只印两位小数，所以误差大约「2 + 各列之和的 1%」。
+# 用比例（2%）当容差太松：得点 19570 时 2% 是 391，评论权重抄成 1.00（真值 0.93）
+# 只差 23，会被漏过去 —— 而这正是用户说的「权重与视频不符」。
+SCORE_TOLERANCE = 2.0
+SCORE_TOLERANCE_RATE = 0.01
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def expected_score(row: dict, rule: str = "") -> Optional[float]:
+    """按计分公式算出这一行「应该是多少分」；材料不够返回 None。"""
+    view = _number(row.get("再生"))
+    if view is None:
+        return None
+    comment = _number(row.get("评论"))
+    mylist = _number(row.get("收藏"))
+    like = _number(row.get("点赞"))
+    comment_weight = _number(row.get("评论权重"))
+    if comment_weight is None:
+        comment_weight = 1.0
+    if like is not None and (_is_new_rule(rule) or row.get("收藏权重")):
+        collect_weight = _number(row.get("收藏权重"))
+        if collect_weight is None:
+            collect_weight = 20.0
+        return view + (comment or 0) * comment_weight \
+            + ((mylist or 0) + like) * collect_weight
+    collect_weight = _number(row.get("收藏权重"))
+    if collect_weight is None:
+        collect_weight = 20.0
+    if comment is None and mylist is None:
+        return None
+    return view + (comment or 0) * comment_weight + (mylist or 0) * collect_weight
+
+
+def _is_new_rule(rule: str) -> bool:
+    text = str(rule or "").strip()
+    return text.startswith("2023") or text.startswith("202")
+
+
+def _print_tolerance(row: dict) -> float:
+    """印刷取整带来的误差上限：得点/再生各 ±0.5，收藏 ×20 时 ±10，评论 ×权重 ±(w/2)。"""
+    comment = abs(_number(row.get("评论")) or 0.0)
+    mylist = abs(_number(row.get("收藏")) or 0.0)
+    like = abs(_number(row.get("点赞")) or 0.0)
+    weight = _number(row.get("评论权重"))
+    weight = 1.0 if weight is None else weight
+    collect = _number(row.get("收藏权重"))
+    collect = 20.0 if collect is None else collect
+    return 2.0 + comment * weight * 0.01 + (mylist + like) * collect * 0.01
+
+
+def verify_row(row: dict, rule: str = "") -> Tuple[Optional[bool], str]:
+    """这一行的数字自洽吗 → `(通过?, 原因)`；材料不够校验时返回 `(None, "")`。
+
+    用户 2026-12-01 的要求：「不要再给我出现识别错误让我重修」—— 以前每一轮都只是
+    「再补一条清洗规则」，错误本身没有发现机制。这里给每行一个**可计算的正确性判据**：
+
+        得点 == 再生 + 评论×评论权重 + (收藏+点赞)×收藏权重
+
+    权重是画面上印着的（见 `chart_ocr.parse_weights` / 提示词第 10 条），不是反推的，
+    所以任何一格读错，等式立刻不成立 —— 主榜 / PICKUP / TOPIC / 番外 都走这一条。
+
+    另外单独校验**画面上印的那个权重**：用其它几列反推 `(得点-再生-收藏×20)/评论`
+    与印出来的值比，差超过 0.03 就是抄错了（得点 19570 时总分的 2% 容差有 391，
+    会把「1.00 抄成 0.93」这种错漏过去）。
+    """
+    score = _number(row.get("得点"))
+    view = _number(row.get("再生"))
+    if score is None or view is None:
+        return None, ""
+    for name, (low, high) in WEIGHT_BOUNDS.items():
+        value = _number(row.get(name))
+        if value is not None and not low <= value <= high:
+            return False, f"{name}{value:g}超出合理范围（{low:g}～{high:g}）"
+    if score < view:
+        return False, f"得点{score:g}小于再生{view:g}（多半把两格抄反了）"
+    comment = _number(row.get("评论"))
+    mylist = _number(row.get("收藏"))
+    weight = _number(row.get("评论权重"))
+    if comment and weight is not None and mylist is not None and not row.get("点赞"):
+        derived = (score - view - mylist * 20) / comment
+        if abs(derived - weight) > 0.03:
+            return False, f"评论权重印的是{weight:g}，按合计反推却是{derived:.2f}"
+    expect = expected_score(row, rule)
+    if expect is None:
+        return None, ""
+    if abs(score - expect) > _print_tolerance(row) * 1.5:
+        return False, f"得点{score:g}与公式算出的{expect:.0f}对不上"
+    return True, ""
+
+
+def repair_row(row: dict, rule: str = "") -> str:
+    """尽量把这一行修到自洽 → 返回修了什么（`""` = 没动）。
+
+    只做**不改语义**的动作：把抄反的 得点/再生 换回来、丢掉超出范围的权重让
+    `derive_weights()` 重算。改不好就交给 `_reread_failed()` 重读那一张卡。
+    """
+    if _number(row.get("得点")) is not None and _number(row.get("再生")) is not None \
+            and _number(row.get("得点")) < _number(row.get("再生")):
+        swapped = dict(row)
+        swapped["得点"], swapped["再生"] = row.get("再生"), row.get("得点")
+        ok, _why = verify_row(swapped, rule)
+        if ok:
+            row["得点"] = swapped["得点"]
+            row["再生"] = swapped["再生"]
+            return "交换得点/再生"
+    changed = ""
+    for name, (low, high) in WEIGHT_BOUNDS.items():
+        value = _number(row.get(name))
+        if value is not None and not low <= value <= high:
+            row.pop(name, None)
+            changed = f"丢掉越界的{name}"
+    if changed:
+        derive_weights([row])
+    return changed
+
+
+def repair_numbers(rows: Sequence[dict], rule: str = "") -> Dict[str, List[str]]:
+    """把所有行过一遍 `repair_row()` → `{"fixed": [...], "failed": [...]}`（都带曲名）。"""
+    fixed: List[str] = []
+    failed: List[str] = []
+    for row in rows or []:
+        ok, _why = verify_row(row, rule)
+        if ok is not False:
+            continue
+        what = repair_row(row, rule)
+        ok, why = verify_row(row, rule)
+        name = str(row.get("曲名") or row.get("本周") or "")
+        if ok:
+            fixed.append(f"{name}（{what or '重算权重'}）")
+        else:
+            failed.append(f"{name}（{why}）")
+    if fixed:
+        logging.info("榜单：修正%d行数字（%s）", len(fixed), "；".join(fixed[:8]))
+    return {"fixed": fixed, "failed": failed}
 
 
 def _round(value: float) -> str:
@@ -892,10 +1061,369 @@ def _ask(cfg: dict, prompt: str, images: List[str]) -> Optional[dict]:
     return parse_payload(text)
 
 
+# 整页排名表（影片末尾 TOP100）专读提示词。用户 2026-12-01：「TOP曲、番外曲和PICKUP曲中也有
+# OCR 识别不完全而造成的识别失败，这个方案只解决到主榜」—— 所以这张表不只为「查漏」，
+# 它和卡片是**两处独立印刷**：主榜 / PICKUP 名次 ≤100 的曲子两边都能对上，
+# 对不上的就是读错了；番外 / TOPIC 不在表里，只能靠卡片自身的补正值 + 校验和。
+TABLE_PROMPT = """\
+这些图是《{title}》（{label}第{index}期）周刊视频末尾的**整页排名表**（一页几十行，
+名次从 1 到 100 以上）。表里每一行是这样：
+
+  名次 | TOTAL(得点) | VIEW(再生) | COMMENT(评论) | MYLIST(收藏)
+       | 投稿时间 | 稿件编号 | 曲名
+
+**每个数字下面或旁边还印着一行补正值**：`COMMENT` 下面是 `×0.94` 这种、
+`MYLIST` 下面是 `×20`、`VIEW` 下面是 `×1.0`。请**照抄**这些值，不要自己算。
+
+只输出 JSON，一行一条，按名次从小到大：
+{{"rows": [
+  {{"本周": 70, "曲名": "曲名原文", "得点": 313, "再生": 164, "评论": 10,
+    "评论权重": 0.94, "收藏": 7, "收藏权重": 20, "再生权重": 1.0}}
+]}}
+
+规则：
+1. 只要表里印出来的行就抄，一页抄完再抄下一页。
+2. 「得点」＝TOTAL 那一列，「再生」＝VIEW，「评论」＝COMMENT，「收藏」＝MYLIST。
+3. 曲名照画面原文抄（`【…】` 里的东西也照抄，程序会自己清洗）。
+4. 看不清的格子写 null，**绝对不要猜**；名次读不清就把整行写 null。
+5. 无关的画面（没有表格的）返回 {{"rows": []}}。
+{extra}"""
+
+# 整页表只在这些帧里找：影片后半段 + 读到过 21 名以后的批次
+TABLE_SCAN_START = 0.35          # 从整片 35% 处开始往后找
+TABLE_TAIL_FRAMES = 24           # 兜底：最后这么多帧里每隔几张抽一张
+TABLE_TOP_CROP = (0.0, 0.0, 0.40, 0.18)   # 左上角（印着 `TOP100` 的地方）
+TABLE_BANNER_CROP = (0.0, 0.0, 0.22, 0.10)  # 更窄的「TOP100」字样区（OCR 快一些）
+TABLE_PROBES = 10                # 兜底探测最多 OCR 几张（一张 ~2 秒，别把整段扫一遍）
+TABLE_MIN_ROWS = 8               # 一次表格 pass 至少要读出这么多行才算数
+# 帧太少（截图兜底 / 单测里的小样本）就别找整页表了：真周刊一期 600 帧左右，
+# 只有几帧时整页表肯定不在里面，白花一次请求。
+TABLE_MIN_FRAMES = 20
+
+
+def _is_table_frame(data: bytes) -> bool:
+    """这一帧是不是整页排名表（左上角印着 `TOP100`）。
+
+    只 OCR 左上角那一小块（22%×10%），`sm9419666.mp4` 实测能读出 `TOP100` / `TOP1OO`，
+    普通卡片那一块是 `OPENINGNUME` / `DATE` 之类完全不同的词，按前缀匹配就够区分。
+    """
+    crop = chart_ocr.numbers_crop(data, scale=3, box=TABLE_BANNER_CROP)
+    for line in chart_ocr.read_text(crop) or []:
+        text = re.sub(r"[^A-Z0-9]", "", str(line).upper())
+        if text.startswith("TOP1") or text.startswith("TOPI"):
+            return True
+    return False
+
+
+def _table_frames(frames: Sequence[Tuple[float, bytes]],
+                  collected: Sequence[dict]) -> List[Tuple[float, bytes]]:
+    """挑出「整页排名表」的那些帧（**贵在本地 OCR，所以要限量**）。
+
+    1. 主力信号：本轮识别里**读到过名次 ≥ 21** 的行 —— 整页表就在它们那些帧上
+       （它们在 ``_帧`` 里，零成本，不用再 OCR）；
+    2. 一张都没有时，在影片后 25% 里**最多 OCR `TABLE_PROBES` 张**找 `TOP100`
+       横幅（一张 ~2 秒，不能把 400 帧全扫一遍）；
+    3. 还是找不到就用最后几帧（整页表通常在片尾）。
+    """
+    if not frames or len(frames) < TABLE_MIN_FRAMES:
+        return []
+    by_position = {round(float(position), 2): item for position, item in frames}
+    chosen: List[Tuple[float, bytes]] = []
+    seen: set = set()
+
+    def add(item: Tuple[float, bytes]) -> None:
+        key = round(float(item[0]), 2)
+        if key in seen:
+            return
+        seen.add(key)
+        chosen.append(item)
+
+    def add_with_neighbours(position: float) -> bool:
+        target = round(float(position), 2)
+        found = False
+        for item in frames:
+            # 位置是「全片的百分比」：±2%（28 分钟的片子约 34 秒）足够覆盖相邻几帧
+            if abs(float(item[0]) - target) <= 0.02:
+                add(item)
+                found = True
+        return found
+
+    # 1. 读到 21 名以后的批次所在帧
+    high = [round(float(row.get(FRAME_KEY) or 0), 2) for row in collected or []
+            if _rank_number(row) is not None and (_rank_number(row) or 0) >= 21]
+    if high:
+        for position in dict.fromkeys(high):
+            add_with_neighbours(position)
+        if chosen:
+            return sorted(chosen, key=lambda pair: float(pair[0]))
+
+    # 2. 后 25% 里限量 OCR 找 TOP100 横幅
+    tail = [item for item in frames if float(item[0]) >= 0.75] or list(frames[-40:])
+    if len(tail) > TABLE_PROBES:
+        step = len(tail) / float(TABLE_PROBES)
+        tail = [tail[int(index * step)] for index in range(TABLE_PROBES)]
+    hits = 0
+    for item in tail:
+        try:
+            if _is_table_frame(item[1]):
+                add_with_neighbours(float(item[0]))
+                hits += 1
+        except Exception as error:                 # noqa: BLE001 - 认不出就走兜底
+            logging.debug("表格帧判定失败：%s", error)
+            break
+        if hits >= 3:
+            break
+    if chosen:
+        return sorted(chosen, key=lambda pair: float(pair[0]))
+
+    # 3. 兜底：末尾若干帧
+    return [item for index, item in enumerate(frames[-TABLE_TAIL_FRAMES:]) if index % 3 == 0]
+
+
+def _table_pass(cfg: dict, spec: ChartSpec, index: int,
+                frames: Sequence[Tuple[float, bytes]],
+                collected: Sequence[dict], parallel: int = 1) -> Dict[str, dict]:
+    """读整页排名表 → `{名次: 行}`。
+
+    这张表是数字与权重的第二个独立来源：主榜 1～100 与 PICKUP（名次 ≤100）都能在
+    这里找到，和卡片读到的值互相印证（见 `merge_table()`）。表里没有的段
+    （TOPIC、番外）继续用卡片值 + `verify_row()` 的等式校验。
+    """
+    targets = _table_frames(frames, collected)
+    if not targets:
+        return {}
+    logging.info("榜单：找到%d帧整页排名表，开始专读", len(targets))
+    groups = [targets[start:start + 4] for start in range(0, len(targets), 4)]
+    extra = ""
+    prompt = TABLE_PROMPT.format(title=f"{spec.page_prefix} #{index}", label=spec.label,
+                                 index=index, extra=extra)
+    workers = max(1, int(parallel or 1))
+
+    def work(group: Sequence[Tuple[float, bytes]]) -> List[dict]:
+        images = _images_for(group)
+        if not images:
+            return []
+        payload = _ask(cfg, prompt, images)
+        if payload is None:
+            return []
+        return payload["rows"]
+
+    if workers <= 1:
+        batches_out = [work(group) for group in groups]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            batches_out = list(pool.map(work, groups))
+    table: Dict[str, dict] = {}
+    for rows in batches_out:
+        for row in rows:
+            rank = _rank_number(row)
+            if rank is None or rank <= 0:
+                continue
+            key = str(int(rank))
+            current = table.get(key)
+            if current is None or _richness(row) > _richness(current):
+                table[key] = row
+    if len(table) < TABLE_MIN_ROWS:
+        if table:
+            logging.info("榜单：整页表只读到%d行（少于%d行），不作为第二来源", len(table),
+                         TABLE_MIN_ROWS)
+        return {}
+    logging.info("榜单：整页排名表读到%d行（第%s～%s名），数字与权重以它为准",
+                 len(table), min(table, key=int), max(table, key=int))
+    return table
+
+
+def merge_table(rows: Sequence[dict], table: Dict[str, dict]) -> Dict[str, int]:
+    """把整页表里的数字/权重覆盖到卡片行上 → 统计 `{"over": …, "conflict": …}`。
+
+    规则（用户 2026-12-01 定的口径）：
+
+    * 表里有这个名次 → **以表为准**（表是结构化的一整列，还印着补正值）；
+    * 卡片与表都通过校验但数字不同 → 仍然以表为准，但记一条日志方便事后核对；
+    * 表里没有（TOPIC、番外、名次 >100 的 PICKUP）→ 保留卡片值，交给
+      `verify_row()` 的等式校验与 `_reread_failed()` 定点重读。
+    """
+    if not table:
+        return {"over": 0, "conflict": 0}
+    over = 0
+    conflict = 0
+    fields = ("得点", "再生", "评论", "收藏", "点赞", "评论权重", "收藏权重", "再生权重")
+    for row in rows or []:
+        rank = _rank_number(row)
+        if rank is None:
+            continue
+        source = table.get(str(int(rank)))
+        if not source:
+            continue
+        changed = False
+        clash = False
+        for name in fields:
+            value = str(source.get(name) or "").strip()
+            if not value:
+                continue
+            old = str(row.get(name) or "").strip()
+            if old and old != value:
+                clash = True
+            row[name] = value
+            changed = True
+        if changed:
+            over += 1
+        if clash:
+            conflict += 1
+    if over:
+        logging.info("榜单：%d行的数字按整页排名表重写（其中%d行与卡片读数不同，已按表为准）",
+                     over, conflict)
+    return {"over": over, "conflict": conflict}
+
+
+def reread_targets(rows: Sequence[dict], rule: str = "") -> List[dict]:
+    """哪些行需要定点重读：数字不自洽、或者缺数字但有名次。
+
+    用户 2026-12-01：「不要再给我出现识别错误让我重修」—— 正常期一般只有 0～5 行，
+    所以只对这几行花一次 AI 请求是划算的。
+    """
+    targets: List[dict] = []
+    for row in rows or []:
+        if not row.get("本周") or str(row.get("角标") or "").upper() in ("OP", "ED"):
+            continue
+        ok, _why = verify_row(row, rule)
+        if ok is False:
+            targets.append(row)
+    return targets
+
+
+def _card_frame_for(row: dict, frames: Sequence[Tuple[float, bytes]]
+                    ) -> Optional[Tuple[float, bytes]]:
+    """这一行在影片里的那一帧：先看 `_帧`，没有再按名次找相邻行，最后全片找。"""
+    position = row.get(FRAME_KEY)
+    if position not in (None, ""):
+        try:
+            wanted = round(float(position), 2)
+        except (TypeError, ValueError):
+            wanted = None
+        if wanted is not None:
+            best = min(frames, key=lambda pair: abs(float(pair[0]) - wanted))
+            if abs(float(best[0]) - wanted) <= 2.0:
+                return best
+    return None
+
+
+REREAD_PROMPT = """\
+这一张是《{title}》（{label}第{index}期）周刊视频里的名次卡片。
+
+请只抄这一张卡片上的数字，**并且保证等式成立**（这是站上的计分规则，
+画面上印的补正值必须用它）：
+    得点 = 再生 + 评论×评论权重 + 收藏×收藏权重
+
+{expected}
+
+只输出 JSON：
+{{"rows": [{{"本周": {rank}, "曲名": "画面上的曲名", "得点": null, "再生": null,
+  "评论": null, "收藏": null, "点赞": null, "评论权重": null, "收藏权重": null}}]}}
+看不清的格子写 null，绝对不要猜。"""
+
+
+def _reread_failed(cfg: dict, spec: ChartSpec, index: int, rule: str,
+                   rows: Sequence[dict], frames: Sequence[Tuple[float, bytes]],
+                   progress=None) -> Dict[str, int]:
+    """把校验不过的行**逐张卡重读**（本地 OCR 优先，读不全再问一次 AI）。
+
+    这是「一劳永逸」的最后一环：识别 -> 校验 -> 只对失败的那几行定点重读 ->
+    仍然失败就留空并写备注（界面上会单独列出来）。最多两轮。
+    """
+    targets = reread_targets(rows, rule)
+    if not targets or not frames:
+        return {"asked": 0, "fixed": 0, "left": len(targets)}
+    logging.info("榜单：%d行数字没通过校验，开始定点重读", len(targets))
+    fixed = 0
+    asked = 0
+    for round_no in (1, 2):
+        pending = [row for row in targets if verify_row(row, rule)[0] is False]
+        if not pending:
+            break
+        for row in pending:
+            check_cancelled()
+            frame = _card_frame_for(row, frames)
+            if frame is None:
+                continue
+            crop = chart_ocr.numbers_crop(frame[1], scale=3)
+            asked += 1
+            card = chart_ocr.parse_card(chart_ocr.read_text(crop))
+            if not _apply_recheck(row, card, rule):
+                payload = _ask(cfg, REREAD_PROMPT.format(
+                    title=f"{spec.page_prefix} #{index}", label=spec.label, index=index,
+                    rank=row.get("本周"),
+                    expected=_expected_hint(row, rule)), [_encode(crop)])
+                for item in (payload or {}).get("rows") or []:
+                    if _apply_recheck(row, item, rule):
+                        break
+            if verify_row(row, rule)[0] is not False:
+                fixed += 1
+            if progress is not None:
+                progress(asked, len(targets))
+    left = [row for row in targets if verify_row(row, rule)[0] is False]
+    for row in left:
+        note = str(row.get("备注") or "").strip()
+        extra = str(verify_row(row, rule)[1] or "数字没通过校验")
+        text = f"数字未通过校验（{extra}），已留空，请核对"
+        row["备注"] = f"{note}；{text}" if note else text
+        # 用户 2026-12-01：「不要再给我出现识别错误让我重修」—— 宁缺毋错：
+        # 重读两轮仍然对不上，就把这几格清空（留着错的数字比空着更糟）。
+        for name in ("得点", "再生", "评论", "收藏", "点赞",
+                     "评论权重", "收藏权重", "再生权重"):
+            row.pop(name, None)
+    if fixed:
+        logging.info("榜单：定点重读修好%d行数字", fixed)
+    if left:
+        logging.warning("榜单：仍有%d行数字对不上，已清空并在备注里标出：%s", len(left),
+                        "、".join(str(row.get("曲名") or row.get("本周")) for row in left))
+    return {"asked": asked, "fixed": fixed, "left": len(left)}
+
+
+def _encode(data: bytes) -> str:
+    try:
+        return ai_css.encode_image_bytes(data) or ""
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+def _expected_hint(row: dict, rule: str) -> str:
+    """给重读提示词的一句「这一行应该满足什么」。"""
+    view = _number(row.get("再生"))
+    score = _number(row.get("得点"))
+    if view is None or score is None:
+        return "（这一行现在还缺数字，请把卡片上的都抄下来。）"
+    return (f"（卡片上现在读到的是：得点 {score:g}、再生 {view:g}；"
+            f"按公式算出来的得点应该是 {expected_score(row, rule) or 0:.0f}，"
+            f"两者对不上，请重新看清卡片上的数字。）")
+
+
+def _apply_recheck(row: dict, card: dict, rule: str) -> bool:
+    """把重读到的数字写回去（只写能通过校验的那些）→ 是否改好了。"""
+    if not isinstance(card, dict):
+        return False
+    trial = dict(row)
+    for name in ("得点", "再生", "评论", "收藏", "点赞",
+                 "评论权重", "收藏权重", "再生权重"):
+        value = str(card.get(name) or "").strip()
+        if value:
+            trial[name] = value
+    repair_row(trial, rule)
+    if verify_row(trial, rule)[0] is False:
+        return False
+    for name in ("得点", "再生", "评论", "收藏", "点赞",
+                 "评论权重", "收藏权重", "再生权重"):
+        if name in trial:
+            row[name] = trial[name]
+    return verify_row(row, rule)[0] is True
+
+
+
 def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int,
               batch: int = 4, extra: str = "", progress=None,
               main_limit: int = 0, playlist: Optional[Sequence[dict]] = None,
-              duration: float = 0.0, refetch=None, parallel: int = 1) -> List[dict]:
+              duration: float = 0.0, refetch=None, parallel: int = 1,
+              rule: str = "", numbers_report: Optional[dict] = None) -> List[dict]:
     """把抽出来的帧分批发给模型 → 合并后的名次列表（按小节+名次排序）。
 
     `progress(已做, 总数)` 用来更新界面上的状态文字；某一批失败就跳过那一批
@@ -998,6 +1526,11 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 丢行之前先把「末尾整页排名表」里读到的名次借给还缺名次的同曲行（用户 2026-11-19）：
     # PICKUP / TOPIC 曲的名次本来就在那 89 行里，先丢就再也找不回来了。
     _borrow_ranks(merged, main_limit, playlist_items)
+    # 第二处独立印刷：影片末尾的整页排名表。用户 2026-12-01 的要求是「不要再让我重修」，
+    # 所以数字与权重先按这张表重写（表是结构化的一整列，还印着补正值），
+    # 表里没有的段（TOPIC / 番外 / 名次 >100 的 PICKUP）继续用卡片值 + 等式校验。
+    table = _table_pass(cfg, spec, index, frames, merged, workers)
+    merge_table(merged, table)
     merged = drop_non_chart(merged, keep_candidates=not playlist_items)
     if playlist_items:
         from utils import chart_playlist
@@ -1009,11 +1542,31 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
             logging.info("榜单：已忽略主榜第%d名之后的%d首（只收录前%d名 + PICKUP/TOPIC）",
                          main_limit + 1, dropped, main_limit)
     merged, _folded = dedupe_rows(merged)
+    # 等式校验 + 定点重读（用户 2026-12-01 的「一劳永逸」）：每行都要满足站上的计分公式，
+    # 不满足的行只重读它自己那一张卡（本地 OCR 优先，读不全再问一次 AI），
+    # 仍然不满足就留空并在备注里点名。主榜 / PICKUP / TOPIC / 番外 都走这一条。
+    repair = repair_numbers(merged, rule)
+    reread = _reread_failed(cfg, spec, index, rule, merged, frames)
+    checked = len([row for row in merged if verify_row(row, rule)[0] is not None])
+    passed = len([row for row in merged if verify_row(row, rule)[0] is True])
+    if checked:
+        logging.info("榜单：数字校验%d/%d行通过（重读修好%d行，剩%d行待核对）",
+                     passed, checked, reread.get("fixed", 0), reread.get("left", 0))
+    if numbers_report is not None:
+        numbers_report.update({
+            "checked": checked,
+            "passed": passed,
+            "repaired": len(repair.get("fixed") or []),
+            "reread": int(reread.get("fixed") or 0),
+            "left": [str(row.get("曲名") or row.get("本周") or "")
+                     for row in merged if verify_row(row, rule)[0] is False],
+        })
     groups_for_backfill = list(empty_groups)
     # 末尾整页排名表：PICKUP / TOPIC 曲的名次与数字只在这张表里（用户 2026-11-19 的 #61：
     # 242 / 247 / 142 三首名次没读到、247 与 142 连数字都没有）。把这些行交给 `_backfill`
     # 再问一次，并把影片最后几帧（整页表所在的那几页）一起给它。
-    pending_ranks = [row for row in merged if _needs_rank(row)]
+    # 用户 2026-12-01：不只缺名次，**缺任何一个数字**（主榜 2/3/4…、番外的 1/3/4/5）也要补。
+    pending_ranks = [row for row in merged if _needs_rank(row) or _needs_numbers(row)]
     if pending_ranks and frames:
         tail_groups = [[frames[-1]]]
         if len(frames) > 1:
@@ -1199,7 +1752,8 @@ BACKFILL_BUDGET = 24
 # 补读只并这些「数字 + 上周 + 角标」，名次 / id / 曲名一律不动
 BACKFILL_FIELDS = ("得点", "再生", "评论", "收藏", "点赞", "上周", "角标")
 # 补读点名列表的长度上限（以前写死 8，候选排在主榜行后面就一直轮不到）
-BACKFILL_TITLES = 12
+# 用户 2026-12-01：主榜之外还有 PICKUP / TOPIC / 番外 也会缺数字，所以放宽到 24。
+BACKFILL_TITLES = 24
 # 时间轴缺口重采：最短多久算「空档」、单个窗口多长封顶、最多重采几个窗口
 GAP_SECONDS = 4.0
 GAP_MAX_SECONDS = 60.0
@@ -1816,4 +2370,6 @@ __all__ = ["recognize", "skeleton_rows", "parse_reply", "parse_payload", "normal
            "normalize_section", "normalize_badge", "NAME_OF_SECTION", "NON_CHART_SECTIONS",
            "SECTION_MAIN", "SECTION_EXTRA", "SECTION_HISTORY", "SECTION_NEW", "SECTION_OP_ED",
            "SECTION_ORDER", "BADGE_ALIASES", "FRAME_KEY", "TOPIC_WINDOW", "BACKFILL_BUDGET",
-           "BACKFILL_PROMPT", "build_backfill_prompt", "clean_last_rank"]
+           "BACKFILL_PROMPT", "build_backfill_prompt", "clean_last_rank",
+           "TABLE_PROMPT", "verify_row", "expected_score", "repair_row", "repair_numbers",
+           "merge_table", "reread_targets", "WEIGHT_BOUNDS", "SCORE_TOLERANCE"]

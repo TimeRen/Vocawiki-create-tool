@@ -584,11 +584,47 @@ class CleanTitleTest(unittest.TestCase):
                          cn.clean_song_title("和音マコで『ワールドイズマイン』"))
         self.assertEqual("少年期（ドラえもんのやつ）", cn.clean_song_title("少年期（ドラえもんのやつ）"))
 
+    def test_titles_from_chart_62(self):
+        """用户 2026-12-01 的 #62：这几首的曲名要按站上的写法取。"""
+        self.assertEqual("magnet", cn.clean_song_title("magnet・カバー"))
+        self.assertEqual("ナナ ナナ★ナイトフィーバー",
+                         cn.clean_song_title("Mac音ナナの「ナナ ナナ★ナイトフィーバー」"))
+        self.assertEqual("Melt", cn.clean_song_title("Kurumi Reita - Melt"))
+        self.assertEqual("私と黒メガネと。",
+                         cn.clean_song_title("和音マコでオリジナル曲：私と黒メガネと。"))
+        self.assertEqual("耳のあるロボットの唄",
+                         cn.clean_song_title("[UTAU]犬音 へいわ 耳のあるロボットの唄"))
+        self.assertEqual("星が弧を描くように",
+                         cn.clean_song_title("テトミクリンレンオリジナル曲「星が弧を描くように」"))
+        self.assertEqual("テッドテッド★ナイトフィー",
+                         cn.clean_song_title("テッドテッド★ナイトフィー(ry 画質修正版"))
+        self.assertEqual("私の時間", cn.clean_song_title("重音テトで『私の時間』(一番のみ)"))
+
+    def test_plain_titles_survive(self):
+        for title in ("GO MY WAY", "a day in the loop.", "オーバーザドリーム", "マクロスじゃなくてテトロス"):
+            self.assertEqual(title, cn.clean_song_title(title))
+
 
 class VocalistNameTest(unittest.TestCase):
     def test_chart_names_use_the_site_spelling(self):
         self.assertEqual("重音Teto、初音未来", cn.normalize_vocalists("重音テト、初音ミク"))
         self.assertEqual("和音Mako", cn.normalize_vocalists("和音マコ"))
+
+    def test_junk_names_are_dropped(self):
+        """用户 2026-12-01：`トークロイド` / `テニミュ` 不是人名，别再硬转罗马字。"""
+        self.assertEqual("", cn.normalize_vocalists("トークロイド"))
+        self.assertEqual("", cn.normalize_vocalists("テニミュ"))
+        self.assertEqual("", cn.normalize_vocalists("らむっぽいど"))
+        self.assertEqual("", cn.normalize_vocalists("Tookuroido"))
+
+    def test_names_with_kanji_still_get_romaji(self):
+        self.assertEqual("呗音Uta", cn.normalize_vocalists("呗音ウタ"))
+
+    def test_producer_that_is_really_a_vocalist_is_dropped(self):
+        self.assertEqual("", cn.clean_producer("【Teto Kasane】", "重音テト"))
+        self.assertEqual("", cn.clean_producer("スピカ", "スピカ"))
+        self.assertEqual("anone", cn.clean_producer("anone", "根音Nene"))
+        self.assertEqual("ごぼうP", cn.clean_producer("ごぼうP", ""))
 
     def test_names_come_out_of_the_title_brackets(self):
         self.assertEqual("重音Teto", cn.vocalists_from_title("【重音テト】La voix【UTAUカバー】"))

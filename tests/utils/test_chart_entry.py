@@ -194,5 +194,51 @@ class CoverByPageTest(unittest.TestCase):
         self.assertEqual("0", rows[0].cover)
 
 
+class CoverByCategoryTest(unittest.TestCase):
+    """站上页面属于 VOCALOID（不是 UTAU）分类 → 判翻唱（用户 2026-12-01 的「翻唱漏标」）。"""
+
+    def row(self, title, cover=""):
+        row = mock.Mock()
+        row.title = title
+        row.entry = ""
+        row.auto_entry = ""
+        row.cover = cover
+        row.note = ""
+        row.no_info = False
+        return row
+
+    def test_vocaloid_categories_mean_cover(self):
+        rows = [self.row("Melt"), self.row("新しい曲")]
+        pages = {"Melt": "Melt(ryo)", "新しい曲": "新しい曲(UTAU)"}
+        cats = {"Melt(ryo)": ["Category:使用VOCALOID的歌曲", "Category:初音未来歌曲"],
+                "新しい曲(UTAU)": ["Category:UTAU歌曲"]}
+        judged = cx.fill_covers_by_category(rows, resolve_pages=lambda titles: (pages, cats))
+        self.assertEqual(1, judged)
+        self.assertEqual("1", rows[0].cover)
+        self.assertIn("分类", rows[0].note)
+        self.assertEqual("", rows[1].cover, "UTAU 自己的曲子不是翻唱")
+
+    def test_pages_without_categories_are_left_alone(self):
+        rows = [self.row("恋愛サーキュレーション")]
+        judged = cx.fill_covers_by_category(rows, resolve_pages=lambda titles: ({}, {}))
+        self.assertEqual(0, judged)
+        self.assertEqual("", rows[0].cover)
+
+    def test_manual_value_is_not_overwritten(self):
+        rows = [self.row("Melt", cover="0")]
+        pages = {"Melt": "Melt(ryo)"}
+        cats = {"Melt(ryo)": ["Category:使用VOCALOID的歌曲"]}
+        judged = cx.fill_covers_by_category(rows, resolve_pages=lambda titles: (pages, cats))
+        self.assertEqual(0, judged)
+        self.assertEqual("0", rows[0].cover)
+
+    def test_category_helper(self):
+        self.assertTrue(cx.is_cover_by_categories(["Category:使用VOCALOID的歌曲"]))
+        self.assertTrue(cx.is_cover_by_categories(
+            ["Category:2008年投稿至niconico的歌曲", "Category:初音未来歌曲"]))
+        self.assertFalse(cx.is_cover_by_categories(["Category:UTAU歌曲"]))
+        self.assertFalse(cx.is_cover_by_categories([]))
+
+
 if __name__ == "__main__":
     unittest.main()

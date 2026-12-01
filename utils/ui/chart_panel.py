@@ -256,8 +256,15 @@ class ChartPanel(QtWidgets.QWidget):
         self.set_status(self._opening_hint(work))
 
     def _opening_hint(self, work) -> str:
-        """打开时的提示：缺名次 / 没有 B站转载优先说（都是要动手补的）。"""
+        """打开时的提示：数字自查没通过的优先说（那是要动手补的）。"""
         notes: List[str] = []
+        report = getattr(work, "numbers_report", None) or {}
+        left = [str(name) for name in report.get("left") or [] if str(name).strip()]
+        if left:
+            shown = "、".join(left[:3])
+            more = f"等{len(left)}首" if len(left) > 3 else ""
+            notes.append(f"数字校验{report.get('passed', 0)}/{report.get('checked', 0)}行通过，"
+                         f"{shown}{more}待核对")
         if work is not None:
             limit = chart_editor.main_limit()
             gaps = chart_recognize.missing_ranks(

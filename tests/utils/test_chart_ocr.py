@@ -9,6 +9,28 @@ from utils import chart_ocr as co
 class ParseCardTest(unittest.TestCase):
     """`parse_card()` 是纯函数：直接把 OCR 文本行喂进去。"""
 
+    def test_reads_the_printed_weights_from_a_real_card(self):
+        """用户 2026-12-01 的 #62 第 17 名（rapidocr 实际读出的顺序）。
+
+        画面上印着 `COMMENT ×0.95` / `MYLIST ×20`，以前把它们当成评论数（读成 95），
+        权重再靠反推 —— 所以和视频对不上。现在直接抄印着的值。
+        """
+        lines = ["17", "ASTWEEK", "22", "up", "TOTAL", "1,156", "492", "きたの",
+                 "COMMENT", "X0.95", "26", "MVLIST", "X20", "32", "6.50%",
+                 "DATE", "2010年01月08日", "16:20:30", "MOVIEID", "sm9326014"]
+        card = co.parse_card(lines)
+        self.assertEqual("1156", card["得点"])
+        self.assertEqual("492", card["再生"])
+        self.assertEqual("26", card["评论"], "`×0.95` 是补正值，不是评论数")
+        self.assertEqual("32", card["收藏"])
+        self.assertEqual("0.95", card["评论权重"])
+        self.assertEqual("20", card["收藏权重"])
+
+    def test_weights_parser_ignores_out_of_range_numbers(self):
+        weights = co.parse_weights(["COMMENT", "X20/4.26%", "MYLIST", "X20"])
+        self.assertEqual("20", weights.get("收藏权重"))
+        self.assertNotIn("评论权重", weights, "20 不是评论权重的合理值")
+
     def test_reads_rank_and_numbers_from_the_card(self):
         # 实测 rapidocr 读 憑歌ルク 那张卡的顺序就是这样（149 位 / TOTAL 164 / VIEW 103…）
         lines = ["149", "LAST WEEK new!!", "【新音源】中二病賛歌", "TOTAL 164", "憑歌ルク",

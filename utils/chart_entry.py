@@ -1,4 +1,4 @@
-"""曲名 → 站上「条目」名（`|条目 =` 那一格）。
+﻿"""曲名 → 站上「条目」名（`|条目 =` 那一格）。
 
 用户 2026-11-16 的批注给了四个例子（`炉心融解(Hard-R.K.mix)`→`炉心融解`、
 `Packaged ～カバー～`→`Packaged`、`和音マコで『ワールドイズマイン』`→`世界属于我`、
@@ -16,7 +16,7 @@
 """
 import logging
 import re
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from utils import login, user_dict, wiki_api
 from utils.wiki_api import REQUEST_TIMEOUT, api_url
@@ -114,8 +114,19 @@ def resolve(titles: Iterable[str]) -> Dict[str, str]:
 
     重定向跟着走（`ワールドイズマイン` → `世界属于我`）；查询失败就返回空表，调用方跳过。
     """
+    return resolve_with_categories(titles)[0]
+
+
+def resolve_with_categories(titles: Iterable[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+    """同 `resolve()`，另外把每个页面的分类一起带回来 → `({标题: 条目名}, {标题: [分类]})`。
+
+    用户 2026-12-01：「翻唱漏标」—— 站上已有的歌曲页如果属于 `Category:…VOCALOID…`
+    而不是 `...UTAU...`，说明这是拿 UTAU 音源翻唱别人的 VOCALOID 曲，判翻唱最可靠
+    （`Melt(ryo)` / `人柱爱丽丝` / `私の時間` / `炉心融解` 都是这样）。
+    """
     pending = [str(title).strip() for title in titles if str(title or "").strip()]
     answer: Dict[str, str] = {}
+    categories: Dict[str, List[str]] = {}
     for start in range(0, len(pending), PAGE_BATCH):
         batch = pending[start:start + PAGE_BATCH]
         if not batch:
@@ -123,7 +134,8 @@ def resolve(titles: Iterable[str]) -> Dict[str, str]:
         try:
             response = login.get_api_session().get(api_url(), params={
                 "action": "query", "titles": "|".join(batch), "redirects": "1",
-                "prop": "pageprops", "ppprop": "disambig",
+                "prop": "pageprops|categories", "ppprop": "disambig",
+                "cllimit": "max",
                 "format": "json", "formatversion": "2",
             }, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
@@ -145,11 +157,42 @@ def resolve(titles: Iterable[str]) -> Dict[str, str]:
                 continue
             if _is_disambig(page):
                 continue                             # 消歧义页（`1`）不能当条目名
+            names = [str(item.get("title") or "") for item in page.get("categories") or []]
+            if names:
+                categories[title] = names
             for source in batch:
                 target = resolved.get(source, source)
                 if target == title or source == title:
                     answer[source] = title
-    return answer
+    return answer, categories
+
+
+# 站上的分类里带这些词的是「VOCALOID / 歌姬歌曲页」，用它判翻唱
+COVER_CATEGORY_HINT = "VOCALOID"
+UTAU_CATEGORY_HINT = "UTAU"
+# VOCALOID 系歌姬的分类名（有的页面没有 `使用VOCALOID的歌曲`，但有 `初音未来歌曲`）
+VOCALOID_ISH_WORDS = ("VOCALOID", "初音", "镜音", "鏡音", "巡音", "KAITO", "MEIKO",
+                      "GUMI", "歌爱", "歌愛", "IA歌曲", "结月", "結月")
+COVER_CATEGORY_WORDS = ("歌曲", "歌", "曲")
+
+
+def is_cover_by_categories(names: Sequence[str]) -> bool:
+    """页面的分类像不像「这是一首别人的 VOCALOID 曲」→ 是就判翻唱。
+
+    `Category:使用VOCALOID的歌曲` / `Category:初音未来歌曲` / `Category:KAITO歌曲`。
+    只要出现 VOCALOID 系歌姬的分类、且完全没提到 `UTAU`，就说明这首歌原本不是 UTAU 的 ——
+    拿 UTAU 音源去唱它，就是翻唱（用户 2026-12-01）。
+    """
+    texts = [str(name or "") for name in names or []]
+    if not texts:
+        return False
+    joined = " ".join(texts).upper()
+    if UTAU_CATEGORY_HINT in joined:
+        return False
+    if not any(word.upper() in joined for word in VOCALOID_ISH_WORDS):
+        return False
+    # 分类里要有「歌曲 / 歌 / 曲」这种词，避免把只带作品年份的杂项页当翻唱
+    return any(word.upper() in joined for word in COVER_CATEGORY_WORDS)
 
 
 def _is_disambig(page: dict) -> bool:
@@ -203,6 +246,56 @@ def fill_entries(rows, lookup=None, converter=None) -> int:
     covers = _fill_covers(targets, table)
     if covers:
         logging.info("翻唱：%d行按「站上已有同名歌曲页」补了翻唱（原稿已削除，可改）", covers)
+    if lookup is None:
+        # 站上页面属于 VOCALOID（而不是 UTAU）分类 → 拿 UTAU 音源唱别人的歌 = 翻唱。
+        # 用户 2026-12-01：「翻唱漏标」—— Melt / 人柱爱丽丝 / 私の時間 / 炉心融解 都是这样。
+        judged = fill_covers_by_category(rows)
+        if judged:
+            logging.info("翻唱：%d行按「站上的VOCALOID分类」判为翻唱", judged)
+    return filled
+
+
+def fill_covers_by_category(rows, resolve_pages=None) -> int:
+    """按站上分类判翻唱 → 补了几行（只补空着的 `翻唱`）。"""
+    targets = [row for row in rows or []
+               if not str(getattr(row, "cover", "") or "").strip()]
+    if not targets:
+        return 0
+    wanted: List[str] = []
+    for row in targets:
+        title = str(getattr(row, "title", "") or "").strip()
+        if not title:
+            continue
+        entry_name = str(getattr(row, "entry", "") or "").strip()
+        names = [entry_name] if entry_name else candidates(title)
+        for name in names:
+            if name and name not in wanted:
+                wanted.append(name)
+    if not wanted:
+        return 0
+    try:
+        table, page_categories = (resolve_pages or resolve_with_categories)(wanted)
+    except Exception as error:                       # noqa: BLE001 - 查不到就别挡着生成
+        logging.info("查页面分类失败，跳过翻唱判定：%s", error)
+        return 0
+    merged: Dict[str, List[str]] = {}
+    for title, names in (page_categories or {}).items():
+        merged.setdefault(str(title), []).extend(names)
+    filled = 0
+    for row in targets:
+        title = str(getattr(row, "title", "") or "").strip()
+        entry_name = str(getattr(row, "entry", "") or "").strip()
+        names = [entry_name] if entry_name else candidates(title)
+        for name in names:
+            entry = str((table or {}).get(name) or name)
+            found = merged.get(entry) or merged.get(str(name)) or []
+            if found and is_cover_by_categories(found):
+                row.cover = "1"
+                note = str(getattr(row, "note", "") or "").strip()
+                extra = "按站上分类判为翻唱，可改"
+                row.note = f"{note}；{extra}" if note else extra
+                filled += 1
+                break
     return filled
 
 

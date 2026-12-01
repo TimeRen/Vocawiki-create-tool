@@ -207,6 +207,125 @@ class WeightsTest(unittest.TestCase):
         cr.derive_weights([row])
         self.assertNotIn("评论权重", row)
 
+    def test_inferred_weight_never_goes_negative(self):
+        """用户 2026-12-01：以前算出过 `-17.83`（得点比再生还小），现在夹到合理范围内。"""
+        row = {"得点": "1550", "再生": "1550", "评论": "46", "收藏": "41"}
+        cr.derive_weights([row])
+        weight = float(row["评论权重"])
+        self.assertGreaterEqual(weight, cr.WEIGHT_BOUNDS["评论权重"][0])
+
+
+class VerifyRowTest(unittest.TestCase):
+    """等式校验：`得点 = 再生 + 评论×评论权重 + 收藏×收藏权重`（用户 2026-12-01）。"""
+
+    def test_a_print_consistent_row_passes(self):
+        """#62 第 17 名：492 + 26×0.95 + 32×20 = 1156.7 → 1,156。"""
+        row = {"本周": "17", "得点": "1156", "再生": "492", "评论": "26",
+               "评论权重": "0.95", "收藏": "32", "收藏权重": "20"}
+        ok, why = cr.verify_row(row, "2008")
+        self.assertIs(True, ok, why)
+
+    def test_swapped_score_and_view_is_caught(self):
+        """#62 第 7 名（错读）：得点 323 / 再生 1845。"""
+        row = {"本周": "7", "得点": "323", "再生": "1845", "评论": "55",
+               "评论权重": "0.94", "收藏": "43"}
+        ok, why = cr.verify_row(row, "2008")
+        self.assertIs(False, ok)
+        self.assertIn("小于再生", why)
+
+    def test_wrong_weight_is_caught(self):
+        row = {"本周": "1", "得点": "19570", "再生": "4327", "评论": "326",
+               "评论权重": "1.00", "收藏": "747"}
+        ok, _why = cr.verify_row(row, "2008")
+        self.assertIs(False, ok)
+
+    def test_negative_weight_is_out_of_range(self):
+        row = {"得点": "1550", "再生": "1550", "评论": "46", "评论权重": "-17.83", "收藏": "41"}
+        ok, why = cr.verify_row(row, "2008")
+        self.assertIs(False, ok)
+        self.assertIn("评论权重", why)
+
+    def test_without_enough_material_it_is_not_judged(self):
+        ok, _why = cr.verify_row({"本周": "3", "曲名": "x"}, "2008")
+        self.assertIsNone(ok)
+
+    def test_repair_swaps_the_two_cells_back(self):
+        """#62 第 7 名的真值：934 + 55×0.94 + 43×20 = 1845.7；两格抄反时应该换回来。"""
+        row = {"本周": "7", "得点": "934", "再生": "1845", "评论": "55",
+               "评论权重": "0.94", "收藏": "43"}
+        cr.repair_row(row, "2008")
+        self.assertEqual("1845", row["得点"])
+        self.assertEqual("934", row["再生"])
+        self.assertIs(True, cr.verify_row(row, "2008")[0])
+
+    def test_repair_numbers_reports_what_it_could_not_fix(self):
+        good = {"本周": "17", "曲名": "好", "得点": "1156", "再生": "492", "评论": "26",
+                "评论权重": "0.95", "收藏": "32"}
+        bad = {"本周": "99", "曲名": "坏", "得点": "100", "再生": "500", "评论": "5",
+               "评论权重": "0.95", "收藏": "3"}
+        report = cr.repair_numbers([good, bad], "2008")
+        self.assertEqual([], report["fixed"])
+        self.assertTrue(any("坏" in name for name in report["failed"]))
+
+
+class MergeTableTest(unittest.TestCase):
+    """整页排名表是数字的第二个来源，冲突时以表为准（用户 2026-12-01）。"""
+
+    def test_table_values_override_the_card(self):
+        row = {"本周": "7", "曲名": "magnet", "得点": "323", "再生": "1845"}
+        table = {"7": {"本周": "7", "得点": "1845", "再生": "934", "评论": "55",
+                       "评论权重": "0.94", "收藏": "43"}}
+        cr.merge_table([row], table)
+        self.assertEqual("1845", row["得点"])
+        self.assertEqual("934", row["再生"])
+        self.assertEqual("0.94", row["评论权重"])
+
+    def test_rows_missing_from_the_table_keep_the_card_values(self):
+        row = {"本周": "200", "曲名": "Melt", "得点": "73", "再生": "49"}
+        cr.merge_table([row], {"7": {"得点": "1"}})
+        self.assertEqual("73", row["得点"])
+
+    def test_empty_table_changes_nothing(self):
+        row = {"本周": "1", "得点": "5", "再生": "3"}
+        self.assertEqual({"over": 0, "conflict": 0}, cr.merge_table([row], {}))
+
+
+class TableFrameTest(unittest.TestCase):
+    def _frame(self, position, payload=b"\xff\xd8fake"):
+        return (position, payload)
+
+    def test_tiny_frame_sets_are_skipped(self):
+        """单测 / 截图兜底只有几帧时不该去找整页表（会白花一次请求）。"""
+        self.assertEqual([], cr._table_frames([self._frame(0.5)] * 3, []))
+
+    def test_high_rank_rows_point_at_the_table_frames(self):
+        """读到 21 名以后的行 → 直接用它们那些帧（不用再 OCR 找横幅）。"""
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(40)]
+        rows = [{"本周": "150", "_帧": "0.30"}]
+        picked = cr._table_frames(frames, rows)
+        self.assertTrue(picked)
+        self.assertTrue(all(0.25 <= float(item[0]) <= 0.35 for item in picked))
+
+    def test_falls_back_to_the_tail_frames(self):
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(40)]
+        picked = cr._table_frames(frames, [])
+        self.assertTrue(picked)
+
+
+class OpEdLabelTest(unittest.TestCase):
+    """OP / ED 卡片左上角印着 `OPENING NUMBER` / `ENDING NUMBER`（用户 2026-12-01 的 #62）。"""
+
+    def test_opening_number_is_op(self):
+        self.assertEqual("OP", cr.normalize_badge("OPENING NUMBER"))
+        self.assertEqual("OP", cr.normalize_badge("OPENINGNUME"))
+
+    def test_ending_number_is_ed(self):
+        self.assertEqual("ED", cr.normalize_badge("ENDING NUMBER"))
+        self.assertEqual("ED", cr.normalize_badge("ending num"))
+
+    def test_unrelated_labels_are_ignored(self):
+        self.assertEqual("", cr.normalize_badge("DATE"))
+
 
 class BatchesTest(unittest.TestCase):
     def test_sizes(self):
@@ -423,6 +542,8 @@ class RecognizeTest(unittest.TestCase):
 
         def fake_ask(cfg, prompt, images=(), system=None, max_tokens=0, temperature=0.0):
             calls.append((prompt, len(images)))
+            if len(calls) > len(replies):
+                return '{"rows": []}', ""          # 第 2 行缺数字 → 会再补读一次，这里给空
             return replies[len(calls) - 1], ""
 
         with mock.patch.object(cr.ai_css, "settings", return_value={"api_key": "k"}), \
@@ -430,7 +551,7 @@ class RecognizeTest(unittest.TestCase):
              mock.patch.object(cr.ai_css, "encode_image_bytes",
                                side_effect=lambda data: ("image/jpeg", "b64")):
             rows = cr.recognize(self.frames(4), SPEC, 52, batch=2, progress=None)
-        self.assertEqual(2, len(calls))
+        self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(["1", "2"], [row["本周"] for row in rows])
         self.assertEqual("Lilium", rows[0]["曲名"])
 
@@ -512,6 +633,8 @@ class RecognizeTest(unittest.TestCase):
 
         def ask(cfg, prompt, images=(), system=None, max_tokens=0, temperature=0.0):
             asked.append(prompt)
+            if len(asked) > len(replies):
+                return '{"rows": []}', ""          # 缺数字时还会补读，这里给空
             return replies[min(len(asked) - 1, len(replies) - 1)], ""
 
         with mock.patch.object(cr.ai_css, "settings", return_value={"api_key": "k"}), \
@@ -519,7 +642,7 @@ class RecognizeTest(unittest.TestCase):
              mock.patch.object(cr.ai_css, "encode_image_bytes",
                                return_value=("image/jpeg", "b64")):
             rows = cr.recognize(self.frames(1), SPEC, 52, batch=1, main_limit=20)
-        self.assertEqual(2, len(asked))
+        self.assertGreaterEqual(len(asked), 2)
         self.assertIn("底色", asked[1])
         self.assertEqual([("26", "PICKUP")],
                          [(row["本周"], row["角标"]) for row in rows if row.get("角标")])
