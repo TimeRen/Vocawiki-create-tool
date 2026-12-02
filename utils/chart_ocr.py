@@ -19,6 +19,7 @@
 import difflib
 import logging
 import re
+import threading
 from typing import Dict, List, Optional, Sequence, Tuple
 
 # 名次：`149`、`149 位`、`149 LAST WEEK new!!` 都算；`TOTAL 164` 这种带标签的不算
@@ -45,11 +46,16 @@ WEIGHT_LABELS = (
 )
 # `×0.94` / `x0.94` / `*20` / `X20.0%`（画面上是 `×`，OCR 常读成 x / X / *）
 WEIGHT_RE = re.compile(r"[×xX*✕]\s*(\d{1,3}(?:\.\d{1,4})?)\s*%?")
+# `1.32%`：卡片上「上周比」那一行，紧跟在 `×20` 之后、收藏数之前 —— 绝不能当数量
+PERCENT_RE = re.compile(r"\d\s*[.．]?\s*\d*\s*%")
 # 权重的合理范围：评论权重是「补正值」一般 0.5～1.0，收藏权重固定 20（2023 规则可到 30+）
 WEIGHT_RANGE = {"评论权重": (0.30, 1.20), "收藏权重": (5.0, 40.0), "再生权重": (0.5, 2.0)}
 
 _ENGINE = None
 _ENGINE_TRIED = False
+# rapidocr / onnxruntime 的会话不是线程安全的：两个线程同时读时实测 30 帧里 29 帧报错
+# （`cannot unpack non-iterable NoneType`）。所有读取都走这把锁。
+_READ_LOCK = threading.Lock()
 # 连续读不出来、已经放弃的引擎名（`_note_read_failure()` 往里加，`_build_engine()` 跳过）
 _SKIPPED: set = set()
 
@@ -174,7 +180,12 @@ def _texts_of(output: object) -> List[str]:
 
 
 def read_text(image: bytes) -> List[str]:
-    """一张 JPEG → OCR 文本行（按识别顺序）。引擎不可用或读不出来返回 `[]`。"""
+    """一张 JPEG → OCR 文本行（按识别顺序）。引擎不可用或读不出来返回 `[]`。
+
+    **必须串行调用**（用户 2026-12-02 的实测）：rapidocr 的 onnxruntime 会话不是线程安全的，
+    两个线程同时读时 30 帧里 29 帧抛 `cannot unpack non-iterable NoneType` —— 这就是
+    「很多卡片根本没读到」的真正原因。所以这里加一把模块级锁，并让上层用单线程调用。
+    """
     if not image:
         return []
     name, instance = engine()
@@ -188,9 +199,11 @@ def read_text(image: bytes) -> List[str]:
             from PIL import Image
 
             image_file = Image.open(io.BytesIO(image))
-            text = pytesseract.image_to_string(image_file, lang="jpn+eng")
+            with _READ_LOCK:
+                text = pytesseract.image_to_string(image_file, lang="jpn+eng")
             return [line.strip() for line in text.splitlines() if line.strip()]
-        lines = _texts_of(instance(image))
+        with _READ_LOCK:                         # 引擎不线程安全，必须串行
+            lines = _texts_of(instance(image))
         _FAILURES[name] = 0
         return lines
     except Exception as error:                   # noqa: BLE001 - 单帧读失败不该拖垮整轮
@@ -337,10 +350,20 @@ def _rank_of(line: str) -> Optional[int]:
 
 
 def _plain_number(text: str) -> Optional[int]:
-    """纯数字行 → 数值；带补正值（`×0.95`）的行不算（那是权重，不是数量）。"""
-    if WEIGHT_RE.search(str(text or "")):
+    """纯数字行 → 数值；补正值行（`×0.95`）与百分比行（`1.32%`）不算数量。
+
+    用户 2026-12-02（#63 实测）：卡片上 `MVLIST` 下面依次是 `×20`、`1.32%`、`14`。
+    以前只挡了 `×`，「1.32%」被 `_number()` 压成 `132` 当成收藏数 ——
+    #63 的收藏整列错（14→132、41→63、2→186）就是这么来的。
+    """
+    raw = str(text or "")
+    if WEIGHT_RE.search(raw):
         return None
-    return _number(text)
+    if PERCENT_RE.search(raw):
+        return None
+    if re.fullmatch(r"[\d,，]*[.．][\d,，]+", raw.strip()):
+        return None                            # 纯小数：那是比值 / 权重，不是数量
+    return _number(raw)
 
 
 def _label_in(line: str, label: str) -> bool:
@@ -405,6 +428,17 @@ def _last_week(upper: str, joined: str) -> str:
     return ""
 
 
+def is_usable(card: Dict[str, str]) -> bool:
+    """够不够收成一行：**只要有名次就收**。
+
+    用户 2026-12-02：`#63` 主榜第 11 名整行没数字，查出来是这一帧把「收藏」读成了 1600
+    （`收藏 > 得点`），旧版据此把**整张卡丢掉**。而真相是单帧 OCR 一定会漏格 / 读花
+    （实测同一张卡另外几帧就完全正确）—— 坏格子应该交给「多帧投票」和「整页表」去补，
+    不该连累整行消失。
+    """
+    return bool(str(card.get("本周") or "").strip())
+
+
 def is_complete(card: Dict[str, str]) -> bool:
     """这张卡读全了没有：名次 + 至少两个数字（得点/再生 其中之一必须有）。"""
     if not card.get("本周"):
@@ -421,27 +455,109 @@ def is_complete(card: Dict[str, str]) -> bool:
     return True
 
 
-def is_usable(card: Dict[str, str]) -> bool:
-    """够不够凑成一行：有名次 + 至少一个数字，且不违反「得点 ≥ 其余」。
+CARD_FIELD_ORDER = ("得点", "再生", "评论", "收藏", "上周", "评论权重")
 
-    比 `is_complete` 松一档。用户 2026-11-19 报「番外榜少了这么多曲子」：番外 /
-    TOPIC 的卡片往往只读得到名次和一两项（实测番外第 2 名只读出
-    `得点 7156 / 再生 3947 / 评论 268 / 收藏 148`，有的卡只剩名次），按 `is_complete`
-    要求「名次 + 两个数字且必须有得点或再生」就会整张丢掉。曲名后面还要跟播放列表
-    对得上才会成行，所以这里松一点不会放进垃圾。
+
+def vote_cards(cards: Sequence[Dict[str, str]]) -> Dict[str, str]:
+    """同一张卡的多帧读数 → 逐格多数投票。
+
+    用户 2026-12-02 的实测（`sm9501157.mp4` 的 #20）：同一张卡连抽 5 帧，三帧缺「得点」、
+    一帧把「收藏」读成 753、一帧只读到一半 —— **单帧永远会漏格或读花**，逐格取多数之后
+    拼出来的是 `1049/406/25/31/0.94`，与站上一字不差。
+
+    规则：每格取出现次数最多的值；票数相同就取「先出现的」（帧按时间排好）。
+    名次同样投票（读花成 2 的那几帧会被正确的 20 盖掉）。
     """
-    if not card.get("本周"):
-        return False
-    numbers = [card.get(name) for name in ("得点", "再生", "评论", "收藏") if card.get(name)]
-    if not numbers:
-        return False
-    total = _number(card.get("得点") or "")
-    if total is not None:
-        for name in ("再生", "评论", "收藏"):
-            value = _number(card.get(name) or "")
-            if value is not None and value > total:
-                return False
-    return True
+    usable = [card for card in cards or [] if isinstance(card, dict)]
+    if not usable:
+        return {}
+    if len(usable) == 1:
+        return dict(usable[0])
+    merged: Dict[str, str] = {}
+    for name in ("本周",) + CARD_FIELD_ORDER:
+        counts: Dict[str, int] = {}
+        first: Dict[str, int] = {}
+        for index, card in enumerate(usable):
+            value = str(card.get(name) or "").strip()
+            if not value:
+                continue
+            counts[value] = counts.get(value, 0) + 1
+            first.setdefault(value, index)
+        if not counts:
+            continue
+        best = max(counts, key=lambda value: (counts[value], -first[value]))
+        merged[name] = best
+    return merged
+
+
+NUMERIC_FIELDS = ("得点", "再生", "评论", "收藏")
+
+
+def solve_numbers(card: Dict[str, str], candidates: Optional[Dict[str, List[str]]] = None
+                  ) -> Dict[str, str]:
+    """用计分等式在候选值里挑出一组自洽的数字 → 修好（或原样返回）的卡片。
+
+    `得点 = 再生 + 评论×评论权重 + 收藏×20`（2008 规则）。
+
+    用户 2026-12-02：单帧读花（`收藏=753`）时，如果其它格子都在，等式能把错值挑出来；
+    如果投票后仍有格子缺，就在该格的候选值里枚举，取唯一满足等式的那一组。
+    `candidates` 形如 `{"收藏": ["31", "753"]}`（来自多帧的不同读数）。
+    """
+    def number(value: object) -> Optional[float]:
+        text = re.sub(r"[^\d.\-]", "", str(value or ""))
+        if not text or text in ("-", "."):
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            return None
+
+    weight = number(card.get("评论权重"))
+    weight = 1.0 if weight is None else weight
+    pool: Dict[str, List[str]] = {}
+    for name in NUMERIC_FIELDS:
+        values = [str(value).strip() for value in (candidates or {}).get(name) or []
+                  if str(value).strip()]
+        current = str(card.get(name) or "").strip()
+        if current and current not in values:
+            values.insert(0, current)
+        if values:
+            pool[name] = list(dict.fromkeys(values))
+    if not pool:
+        return dict(card)
+    if any(name not in pool for name in ("得点", "再生")):
+        return dict(card)
+
+    best: Optional[Tuple[float, Dict[str, str]]] = None
+    for score_text in pool["得点"]:
+        score = number(score_text)
+        if score is None:
+            continue
+        for view_text in pool["再生"]:
+            view = number(view_text)
+            if view is None:
+                continue
+            for comment_text in pool.get("评论") or [""]:
+                comment = number(comment_text) or 0.0
+                for mylist_text in pool.get("收藏") or [""]:
+                    mylist = number(mylist_text) or 0.0
+                    expected = view + comment * weight + mylist * 20
+                    gap = abs(score - expected)
+                    if gap > 1.2 + 0.0055 * comment:
+                        continue
+                    picked = {"得点": score_text, "再生": view_text}
+                    if comment_text:
+                        picked["评论"] = comment_text
+                    if mylist_text:
+                        picked["收藏"] = mylist_text
+                    if best is None or gap < best[0]:
+                        best = (gap, picked)
+    if best is None:
+        return dict(card)
+    fixed = dict(card)
+    fixed.update(best[1])
+    return fixed
+
 
 
 def read_card(image: bytes) -> Dict[str, str]:
@@ -484,4 +600,4 @@ def read_card_lines(image: bytes) -> Tuple[Dict[str, str], List[str]]:
 
 __all__ = ["available", "engine", "reset_engine", "read_text", "read_card", "read_card_lines",
            "parse_card", "parse_weights", "numbers_crop", "is_complete", "is_usable", "MAX_RANK",
-           "WEIGHT_RANGE"]
+           "WEIGHT_RANGE", "vote_cards", "solve_numbers"]

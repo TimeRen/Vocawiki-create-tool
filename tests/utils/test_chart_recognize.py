@@ -1102,5 +1102,110 @@ class ParallelBatchesTest(unittest.TestCase):
         self.assertEqual(["曲0", "曲66"], sorted(row["曲名"] for row in rows))
 
 
+class TableSanitizeTest(unittest.TestCase):
+    """整页排名表的自检与按名次回填（用户 2026-12-02 的 #63）。"""
+
+    RULE = "2008"
+
+    def table(self):
+        return {
+            "1": {"曲名": "a day in the loop.", "得点": "56262", "再生": "18123",
+                  "评论": "770", "收藏": "1870", "评论权重": "0.96"},
+            "2": {"曲名": "向こう", "得点": "10426", "再生": "2586", "评论": "127",
+                  "收藏": "386", "评论权重": "0.95"},
+            "82": {"曲名": "LOKE", "得点": "320", "再生": "209", "评论": "37",
+                   "收藏": "4", "评论权重": "0.85"},
+            "65": {"曲名": "LOKE", "得点": "320", "再生": "209", "评论": "37",
+                   "收藏": "4", "评论权重": "0.85"},
+            "72": {"曲名": "言の葉の森で", "得点": "9999", "再生": "120", "评论": "4",
+                   "收藏": "12", "评论权重": "0.97"},
+        }
+
+    def test_shared_numbers_are_dropped_from_every_rank(self):
+        # 两个名次共用一组数字时，不猜谁是原主（以前留「名次最小」的那行，
+        # 结果 65 写成了 82 的数据）
+        clean = cr.sanitize_table(self.table(), self.RULE)
+        self.assertNotIn("82", clean)
+        self.assertNotIn("65", clean)
+
+    def test_broken_equation_is_dropped(self):
+        clean = cr.sanitize_table(self.table(), self.RULE)
+        self.assertNotIn("72", clean)
+        self.assertIn("1", clean)
+
+    def test_extra_rows_are_never_filled_from_the_main_table(self):
+        # 番外榜名次也是 1、2、3…，与主榜撞号
+        rows = [{"本周": "1", "曲名": "かがみうさぎを作ってみた", "小节": "番外"},
+                {"本周": "1", "曲名": "a day in the loop."}]
+        cr.fill_from_table(rows, self.table(), self.RULE)
+        self.assertNotIn("得点", rows[0], "番外第1名不能拿主榜第1名的数字")
+        self.assertEqual("56262", rows[1]["得点"])
+
+    def test_op_and_history_get_no_numbers(self):
+        rows = [{"本周": "OP", "角标": "OP", "曲名": "夏華"},
+                {"本周": "3", "角标": "HISTORY", "曲名": "ぽっぴっぽー"}]
+        cr.fill_from_table(rows, self.table(), self.RULE)
+        self.assertNotIn("得点", rows[0])
+        self.assertNotIn("得点", rows[1])
+
+    def test_missing_rank_is_recovered_from_the_table_title(self):
+        rows = [{"曲名": "LOKE", "角标": "PICKUP"}]
+        self.assertEqual(1, cr._recover_ranks(rows, {"82": {"曲名": "LOKE "}}))
+        self.assertEqual("82", rows[0]["本周"])
+
+    def test_wrong_rank_is_corrected_by_title(self):
+        rows = [{"本周": "22", "曲名": "右肩の蝶"}]
+        table = {"126": {"曲名": "右肩の蝶"}, "22": {"曲名": "ぜんぜん別の曲"}}
+        self.assertEqual(1, cr.fix_ranks_by_title(rows, table))
+        self.assertEqual("126", rows[0]["本周"])
+        self.assertIn("改为126", rows[0]["备注"])
+
+    def test_a_close_rank_is_left_alone(self):
+        # 两个名次的曲名都像 → 差得不够远就别动（避免同曲多投互换）
+        rows = [{"本周": "22", "曲名": "右肩の蝶"}]
+        table = {"22": {"曲名": "右肩の蝶 改"}, "126": {"曲名": "右肩の蝶"}}
+        self.assertEqual(0, cr.fix_ranks_by_title(rows, table))
+        self.assertEqual("22", rows[0]["本周"])
+
+    def test_duplicated_numbers_are_cleared_with_a_note(self):
+        rows = [{"本周": "82", "曲名": "LOKE", "得点": "320", "再生": "209",
+                 "评论": "37", "收藏": "4"},
+                {"本周": "94", "曲名": "音源作ってみた", "得点": "320", "再生": "209",
+                 "评论": "37", "收藏": "4"}]
+        self.assertEqual(1, cr.dedupe_numbers(rows))
+        self.assertEqual("", rows[1].get("得点", ""))
+        self.assertIn("重复", rows[1]["备注"])
+
+    def test_extra_weights_are_stripped(self):
+        row = {"得点": "1", "评论权重": "0.9", "再生权重": "1.00", "收藏权重": "20",
+               "点赞权重": "20"}
+        cr._strip_weights(row)
+        self.assertEqual({"得点": "1", "评论权重": "0.9"}, row)
+
+    def test_table_banner_accepts_any_top_number(self):
+        # #63 的横幅读成 `TOP10`，站上还有 215 / 248 名（横幅可能是 `TOP300`）
+        pattern = r"^TOP\d{2,}"
+        self.assertTrue(re.match(pattern, "TOP10"))
+        self.assertTrue(re.match(pattern, "TOP300"))
+        self.assertFalse(re.match(pattern, "OPENINGNUMBER"))
+
+
+class CardTriplesTest(unittest.TestCase):
+    def test_each_pick_reads_three_neighbouring_frames(self):
+        frames = [(index / 100.0, b"x") for index in range(100)]
+        picks = cr._card_triples(frames, budget=9)
+        self.assertEqual(9, len(picks))
+        positions = [round(float(pair[0]) * 100) for pair in picks]
+        self.assertIn(0, positions)
+        self.assertIn(99, positions)
+        for start in range(0, len(positions), 3):
+            block = positions[start:start + 3]
+            self.assertEqual(2, block[-1] - block[0], "同一次投票的 3 帧必须是相邻帧")
+
+    def test_budget_is_filled_even_when_the_edges_lack_neighbours(self):
+        frames = [(index / 600.0, b"x") for index in range(600)]
+        self.assertEqual(10, len(cr._card_triples(frames, budget=10)))
+
+
 if __name__ == "__main__":
     unittest.main()

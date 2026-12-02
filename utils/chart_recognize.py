@@ -900,15 +900,9 @@ def _is_new_rule(rule: str) -> bool:
 
 
 def _print_tolerance(row: dict) -> float:
-    """印刷取整带来的误差上限：得点/再生各 ±0.5，收藏 ×20 时 ±10，评论 ×权重 ±(w/2)。"""
+    """印刷取整带来的误差上限：得点截断 ≤1，评论权重只印两位小数 → ≤0.005×评论。"""
     comment = abs(_number(row.get("评论")) or 0.0)
-    mylist = abs(_number(row.get("收藏")) or 0.0)
-    like = abs(_number(row.get("点赞")) or 0.0)
-    weight = _number(row.get("评论权重"))
-    weight = 1.0 if weight is None else weight
-    collect = _number(row.get("收藏权重"))
-    collect = 20.0 if collect is None else collect
-    return 2.0 + comment * weight * 0.01 + (mylist + like) * collect * 0.01
+    return 1.2 + 0.0055 * comment
 
 
 def verify_row(row: dict, rule: str = "") -> Tuple[Optional[bool], str]:
@@ -919,12 +913,11 @@ def verify_row(row: dict, rule: str = "") -> Tuple[Optional[bool], str]:
 
         得点 == 再生 + 评论×评论权重 + (收藏+点赞)×收藏权重
 
-    权重是画面上印着的（见 `chart_ocr.parse_weights` / 提示词第 10 条），不是反推的，
-    所以任何一格读错，等式立刻不成立 —— 主榜 / PICKUP / TOPIC / 番外 都走这一条。
+    权重是画面上印着的（`chart_ocr.parse_weights` 直接读 `×0.95`），不是反推的。
 
-    另外单独校验**画面上印的那个权重**：用其它几列反推 `(得点-再生-收藏×20)/评论`
-    与印出来的值比，差超过 0.03 就是抄错了（得点 19570 时总分的 2% 容差有 391，
-    会把「1.00 抄成 0.93」这种错漏过去）。
+    容差按**印刷方式**算（用户 2026-12-02 的实测）：`得点` 是截断取整（≤1），
+    `评论权重` 只保留两位小数（≤0.005×评论）。以前用「差 0.03」这种固定阈值，
+    评论只有 4 的行（速栖ギル：`81 + 4×0.95 + 2×20 = 124.8 → 124`）会被**误判为错**。
     """
     score = _number(row.get("得点"))
     view = _number(row.get("再生"))
@@ -936,17 +929,10 @@ def verify_row(row: dict, rule: str = "") -> Tuple[Optional[bool], str]:
             return False, f"{name}{value:g}超出合理范围（{low:g}～{high:g}）"
     if score < view:
         return False, f"得点{score:g}小于再生{view:g}（多半把两格抄反了）"
-    comment = _number(row.get("评论"))
-    mylist = _number(row.get("收藏"))
-    weight = _number(row.get("评论权重"))
-    if comment and weight is not None and mylist is not None and not row.get("点赞"):
-        derived = (score - view - mylist * 20) / comment
-        if abs(derived - weight) > 0.03:
-            return False, f"评论权重印的是{weight:g}，按合计反推却是{derived:.2f}"
     expect = expected_score(row, rule)
     if expect is None:
         return None, ""
-    if abs(score - expect) > _print_tolerance(row) * 1.5:
+    if abs(score - expect) > _print_tolerance(row):
         return False, f"得点{score:g}与公式算出的{expect:.0f}对不上"
     return True, ""
 
@@ -1106,11 +1092,14 @@ def _is_table_frame(data: bytes) -> bool:
 
     只 OCR 左上角那一小块（22%×10%），`sm9419666.mp4` 实测能读出 `TOP100` / `TOP1OO`，
     普通卡片那一块是 `OPENINGNUME` / `DATE` 之类完全不同的词，按前缀匹配就够区分。
+    用户 2026-12-02：第 63 期的横幅读出来是 `TOP10`（`TOP100` 被截断），以前的 `TOP1`
+    前缀虽然能过，但把范围写死成「百名」；站上已经出现 215 / 248 名，横幅也可能是
+    `TOP300`，所以改成「TOP + 任意数字」。
     """
     crop = chart_ocr.numbers_crop(data, scale=3, box=TABLE_BANNER_CROP)
     for line in chart_ocr.read_text(crop) or []:
         text = re.sub(r"[^A-Z0-9]", "", str(line).upper())
-        if text.startswith("TOP1") or text.startswith("TOPI"):
+        if re.match(r"^TOP\d{2,}", text) or text.startswith("TOPI"):
             return True
     return False
 
@@ -1249,6 +1238,8 @@ def merge_table(rows: Sequence[dict], table: Dict[str, dict]) -> Dict[str, int]:
     conflict = 0
     fields = ("得点", "再生", "评论", "收藏", "点赞", "评论权重", "收藏权重", "再生权重")
     for row in rows or []:
+        if _is_extra(row):
+            continue                                  # 番外名次与主榜撞号，不能按名次覆盖
         rank = _rank_number(row)
         if rank is None:
             continue
@@ -1274,6 +1265,249 @@ def merge_table(rows: Sequence[dict], table: Dict[str, dict]) -> Dict[str, int]:
         logging.info("榜单：%d行的数字按整页排名表重写（其中%d行与卡片读数不同，已按表为准）",
                      over, conflict)
     return {"over": over, "conflict": conflict}
+
+
+def _is_extra(row: dict) -> bool:
+    """这一行属于番外榜吗。
+
+    用户 2026-12-02（#63）：番外榜的名次也是 1、2、3…，会与主榜名次**撞号**；
+    整页排名表只列主榜，按名次回填时必须跳过番外行，否则番外第 1 名会被写成主榜
+    第 1 名的数字（`かがみうさぎを作ってみた` 被写成 `a day in the loop.` 的 56262）。
+    """
+    return str(row.get("小节") or "").strip() == "番外"
+
+
+def _is_sequence(row: dict) -> bool:
+    """OP / ED / HISTORY 行（条目里不写数字）。"""
+    return str(row.get("角标") or "").strip().upper() in ("OP", "ED", "HISTORY")
+
+
+def sanitize_table(table: Dict[str, dict], rule: str = "") -> Dict[str, dict]:
+    """整页表自检 → 只留下可信的行（用户 2026-12-02）。
+
+    三个条件，任一不过就丢掉这一行：
+    1. **等式成立**（用印刷的权重算 `得点 = 再生 + 评论×权重 + 收藏×20`）；
+    2. **名次唯一**（同号只留数字最全的那行）；
+    3. **数字组唯一**：同一组 `(得点,再生,评论,收藏)` 出现在两个名次上 —— 那是 AI 把一行
+       抄了两遍（#63 的 65/82/94 三行共用 `320/209/37/4` 就是这么来的），只留名次最小的那行。
+    """
+    if not table:
+        return {}
+    ranked: Dict[int, dict] = {}
+    for key, row in table.items():
+        try:
+            number = int(str(key).strip())
+        except ValueError:
+            continue
+        current = ranked.get(number)
+        if current is None or _richness(row) > _richness(current):
+            ranked[number] = row
+    kept: Dict[int, dict] = {}
+    by_numbers: Dict[Tuple[str, str, str, str], List[int]] = {}
+    for number, row in sorted(ranked.items()):
+        ok, _why = verify_row(row, rule)
+        if ok is False:
+            logging.info("榜单：整页表第%d名没有通过等式校验，已丢弃（%s）", number, _why)
+            continue
+        kept[number] = row
+        numbers = tuple(str(row.get(name) or "").strip()
+                        for name in ("得点", "再生", "评论", "收藏"))
+        if any(numbers):
+            by_numbers.setdefault(numbers, []).append(number)
+    dropped = 0
+    for numbers, ranks in by_numbers.items():
+        if len(ranks) < 2:
+            continue
+        # 同一组数字被抄到多行：**整组都丢掉**，不猜谁是原主。
+        # #63 的真实情况是 65 / 82 / 94 共用 `320/209/37/4`，真主是 82 —— 但表里没有任何
+        # 线索能证明这一点，硬留一行就会把另外两首写成 82 的数字（原来的「留最小名次」就是
+        # 把 65 写成 82 的数据）。丢掉之后这两行会走「卡片值 + 等式校验 + 定点重读」。
+        for number in ranks:
+            if kept.pop(number, None) is not None:
+                dropped += 1
+    if dropped:
+        logging.info("榜单：整页表里有%d行与他行共用同一组数字，已整组丢弃（改由卡片值校验）",
+                     dropped)
+    return {str(number): row for number, row in kept.items()}
+
+
+def fill_from_table(rows: Sequence[dict], table: Dict[str, dict],
+                    rule: str = "") -> int:
+    """按**最终名次**把整页表的数字回填到行上 → 回填了几行。
+
+    用户 2026-12-02：#63 的主榜 3 / 16 / 17 名一张卡都没读到，但整页表里有 ——
+    以前的 `merge_table()` 跑在 `align()` 之前，那几行当时还没有名次，于是永远补不上。
+    现在在 `align()` 之后、按最终名次再回填一次。
+    """
+    if not table:
+        return 0
+    filled = 0
+    fields = ("得点", "再生", "评论", "收藏", "点赞",
+              "评论权重", "收藏权重", "再生权重")
+    for row in rows or []:
+        if _is_sequence(row) or _is_extra(row):
+            continue                                  # 这几段本来就不写数字
+        number = _rank_number(row)
+        if number is None:
+            continue
+        source = table.get(str(int(number)))
+        if not source:
+            continue
+        for name in fields:
+            value = str(source.get(name) or "").strip()
+            if value:
+                row[name] = value
+        filled += 1
+    if filled:
+        logging.info("榜单：按整页排名表补全%d行的数字（这些卡片本身没读到或读花）", filled)
+    return filled
+
+
+def dedupe_numbers(rows: Sequence[dict]) -> int:
+    """同一组数字出现在多行 → 只留最可信的那一行，其余清空并写备注 → 清了几行。
+
+    用户 2026-12-02：#63 的 `音源作ってみた`(94) 与 `けんか別れ`(65) 都拿到了 `LOKE`(82)
+    的 `320/209/37/4`。「一组数字只能属于一首歌」，多出来的那些一定是错配。
+    """
+    groups: Dict[Tuple[str, str, str, str], List[dict]] = {}
+    for row in rows or []:
+        numbers = tuple(str(row.get(name) or "").strip()
+                        for name in ("得点", "再生", "评论", "收藏"))
+        if not any(numbers) or all(value in ("0", "") for value in numbers):
+            continue
+        groups.setdefault(numbers, []).append(row)
+    cleared = 0
+    for numbers, members in groups.items():
+        if len(members) < 2:
+            continue
+        keep = max(members, key=lambda row: (1 if _matches_own_rank_number(row) else 0,
+                                             _richness(row)))
+        for row in members:
+            if row is keep:
+                continue
+            for name in ("得点", "再生", "评论", "收藏", "点赞",
+                         "评论权重", "收藏权重", "再生权重"):
+                row.pop(name, None)
+            note = str(row.get("备注") or "").strip()
+            extra = "数字与他行重复，已清空，请核对"
+            row["备注"] = f"{note}；{extra}" if note else extra
+            cleared += 1
+    if cleared:
+        logging.info("榜单：%d行的数字与其他行重复，已清空并写备注", cleared)
+    return cleared
+
+
+def _matches_own_rank_number(row: dict) -> bool:
+    """这一行的名次是不是就在它自己的数字里（整页表行会带 `_表名次`）。"""
+    return str(row.get("_表名次") or "").strip() == str(row.get("本周") or "").strip()
+
+
+def fix_ranks_by_title(rows: Sequence[dict], table: Dict[str, dict]) -> int:
+    """名次读错的行，用**整页表里的曲名**纠正 → 改正了几行。
+
+    用户 2026-12-02：#63 的 `右肩の蝶` 在卡片上被读成第 22 名（真名次 126），
+    以前没有任何环节会回头纠正它 —— 名次只在 `align()` 里从播放列表/卡片取一次。
+    整页表里「名次 + 曲名」都是印刷体，拿播放列表的曲名去比，比卡片名次可信得多。
+
+    只在**明显更吻合**时才改（新名次匹配度 ≥0.8、且比当前名次高 0.25 以上），
+    避免把相邻名次的相似曲名（`炉心融解` 这类同曲多投）互换。
+    """
+    if not table:
+        return 0
+    keys = {}
+    for number, item in table.items():
+        key = title_match_key(core_title(str(item.get("曲名") or "")))
+        if key:
+            keys[number] = key
+    fixed = 0
+    for row in rows or []:
+        if _is_extra(row) or _is_sequence(row):
+            continue
+        current = _rank_number(row)
+        if current is None:
+            continue
+        own = title_match_key(core_title(str(row.get("曲名") or "")))
+        if not own:
+            continue
+        from utils import chart_playlist
+
+        now_key = keys.get(str(int(current)))
+        now_score = chart_playlist.title_score(own, now_key) if now_key else 0.0
+        best, best_score = None, now_score
+        for number, key in keys.items():
+            if number == str(int(current)):
+                continue
+            score = chart_playlist.title_score(own, key)
+            if score > best_score:
+                best, best_score = number, score
+        if best is None or best_score < 0.8 or best_score - now_score < 0.25:
+            continue
+        old = row.get("本周")
+        row["本周"] = best
+        note = str(row.get("备注") or "").strip()
+        extra = f"名次按整页排名表由{old}改为{best}"
+        row["备注"] = f"{note}；{extra}" if note else extra
+        fixed += 1
+    if fixed:
+        logging.info("榜单：%d行的名次按整页排名表的曲名纠正过", fixed)
+    return fixed
+
+
+def _recover_ranks(rows: Sequence[dict], table: Dict[str, dict]) -> int:
+    """缺名次的 PICKUP / TOPIC 行，用**整页表的曲名**反查名次 → 补回几行。
+
+    用户 2026-12-02：#63 的 `アネモネの涙`(25)、`速栖ギル`(164)、`風鳴鈴`(148) 名次整格空着。
+    以前 `_borrow_ranks()` 只拿**卡片 OCR 的行**去借名次，卡片标题读花就借不到；
+    而整页表里印着「名次 + 曲名」，是更干净的身份证。这里拿条目的曲名去表里找。
+    """
+    if not table:
+        return 0
+    from utils import chart_playlist
+
+    recovered = 0
+    for row in rows or []:
+        if str(row.get("本周") or "").strip():
+            continue
+        if str(row.get("角标") or "").strip().upper() not in ("PICKUP", "TOPIC"):
+            continue
+        title = str(row.get("曲名") or "").strip()
+        if not title:
+            continue
+        key_title = title_match_key(core_title(title))
+        best = None
+        best_score = 0.0
+        for key, item in table.items():
+            other = title_match_key(core_title(str(item.get("曲名") or "")))
+            if not other:
+                continue
+            score = chart_playlist.title_score(key_title, other)
+            if score > best_score:
+                best, best_score = key, score
+        if best is None or best_score < 0.6:
+            continue
+        row["本周"] = str(best)
+        source = table[best]
+        for name in ("得点", "再生", "评论", "收藏", "评论权重"):
+            value = str(source.get(name) or "").strip()
+            if value:
+                row[name] = value
+        note = str(row.get("备注") or "").strip()
+        extra = "名次按整页排名表补上"
+        row["备注"] = f"{note}；{extra}" if note else extra
+        recovered += 1
+    if recovered:
+        logging.info("榜单：按整页排名表的曲名补回%d行的名次（PICKUP/TOPIC）", recovered)
+    return recovered
+
+
+def _strip_weights(row: dict) -> None:
+    """U榜条目只写 `|评论权重`（用户 2026-12-02）→ 把另三个权重从行里去掉。
+
+    这三个值在站上是由得点反算出来的，条目里根本不需要填；以前自动填进去，
+    反而因为四舍五入跟站上对不上，被用户当成「填的值与视频不符」。
+    """
+    for name in ("再生权重", "收藏权重", "点赞权重"):
+        row.pop(name, None)
 
 
 def reread_targets(rows: Sequence[dict], rule: str = "") -> List[dict]:
@@ -1530,7 +1764,9 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 所以数字与权重先按这张表重写（表是结构化的一整列，还印着补正值），
     # 表里没有的段（TOPIC / 番外 / 名次 >100 的 PICKUP）继续用卡片值 + 等式校验。
     table = _table_pass(cfg, spec, index, frames, merged, workers)
+    table = sanitize_table(table, rule)
     merge_table(merged, table)
+    _recover_ranks(merged, table)
     merged = drop_non_chart(merged, keep_candidates=not playlist_items)
     if playlist_items:
         from utils import chart_playlist
@@ -1541,7 +1777,12 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
         if dropped:
             logging.info("榜单：已忽略主榜第%d名之后的%d首（只收录前%d名 + PICKUP/TOPIC）",
                          main_limit + 1, dropped, main_limit)
+    # 用户 2026-12-02：`merge_table()` 跑在 `align()` 之前，那时行还没有名次，
+    # 所以「卡片没读到、整页表里有」的那几行永远补不上。`align()` 之后按最终名次再补一次。
+    fix_ranks_by_title(merged, table)
+    fill_from_table(merged, table, rule)
     merged, _folded = dedupe_rows(merged)
+    dedupe_numbers(merged)
     # 等式校验 + 定点重读（用户 2026-12-01 的「一劳永逸」）：每行都要满足站上的计分公式，
     # 不满足的行只重读它自己那一张卡（本地 OCR 优先，读不全再问一次 AI），
     # 仍然不满足就留空并在备注里点名。主榜 / PICKUP / TOPIC / 番外 都走这一条。
@@ -1582,6 +1823,7 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     merged = sort_rows(merged)
     for row in merged:
         row.pop(FRAME_KEY, None)
+        _strip_weights(row)
     _warn_rank_collisions(merged)
     if not merged:
         logging.warning("榜单识别没读到任何一行（%d批全部失败或画面里没有数据）", len(groups))
@@ -1742,9 +1984,19 @@ def _badge_record(state: Optional[dict], hits: bool) -> None:
 FRAME_KEY = "_帧"
 # 本地 OCR 的预算：一张卡片 ~2 秒，一期 600 帧全读要 20 分钟（比 AI 还慢），
 # 所以只均匀挑这么多帧、最多占这么多秒；剩下的交给并行的 AI。
-OCR_FRAME_BUDGET = 120
-OCR_DEADLINE = 60.0
-OCR_WORKERS = 2
+# 本地 OCR 的预算：一张卡片实测 ~2.2 秒（引擎本身慢，裁小图也一样），
+# 一期 520 帧里大约有 44 张卡；铺 100 帧能让每张卡平均被读到 2 次以上（多帧投票才有料）。
+OCR_FRAME_BUDGET = 100
+OCR_DEADLINE = 240.0
+# 本地 OCR 必须串行（引擎不是线程安全的：两线程并行时实测 30 帧里 29 帧报错，
+# 那正是「很多卡片根本没读到」的真凶）。单线程不损失什么 —— 读图本来就是 CPU 密集。
+OCR_WORKERS = 1
+# 同一张卡要看几帧才投票（用户 2026-12-02：单帧必然漏格/读花，实测连抽 3～5 帧取多数
+# 就能拼出与站上一字不差的数字）。这个上限控制额外成本：每张卡最多读这么多帧。
+CARD_VOTES = 3
+# 判「这一帧是不是卡片」用的小裁片（右列标签区），一次约 0.1～0.2 秒，
+# 比整帧 2 秒便宜一个数量级 —— 用它把 OCR 预算集中在真卡片上。
+CARD_PROBE_BOX = (0.62, 0.05, 1.0, 0.75)
 # TOPIC 段的段序：主榜 10→4、情报段、TOPIC 段、主榜 3→1（用户 2026-11-16 给的）
 TOPIC_WINDOW = (4, 3)
 # 补读最多再问几批（本期实测空 22 批；补齐就提前结束）
@@ -1885,7 +2137,7 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
         logging.warning("本地OCR不可用（引擎=%s），这次只靠大模型读卡片",
                         chart_ocr.engine() or "没装rapidocr")
         return rows, covered
-    picks = _spread_frames(frames, budget or OCR_FRAME_BUDGET)
+    picks = _card_triples(frames, budget or OCR_FRAME_BUDGET)
     if not picks:
         return rows, covered
     limit = float(deadline or OCR_DEADLINE)
@@ -1893,12 +2145,33 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
     tried = 0
     failed = 0
     first_error = ""
+    by_rank = _items_by_rank(items)
+    candidates = chart_playlist.topic_candidates(items)
+    readings: List[Tuple[float, Dict[str, str], List[str]]] = []
+    complete_positions: List[float] = []
+
+    def read_one(position: float, data: bytes):
+        """读一帧 → `(卡片, 文本行)`（失败返回 None，并记下原因）。"""
+        nonlocal tried, failed, first_error
+        tried += 1
+        try:
+            result = chart_ocr.read_card_lines(data)
+        except Exception as error:                   # noqa: BLE001 - 读不出来的帧跳过
+            failed += 1
+            first_error = first_error or f"{type(error).__name__}: {error}"
+            return None
+        if not isinstance(result, (tuple, list)) or len(result) != 2:
+            # 打包后的 exe 里出现过 `cannot unpack non-iterable NoneType`
+            # （用户 2026-11-19：119/120 帧都这样、整轮一张没读到）——记清楚是什么类型
+            failed += 1
+            first_error = first_error or f"OCR返回了{type(result).__name__}，不是(卡片, 文本行)"
+            return None
+        return result
+
     pool = ThreadPoolExecutor(max_workers=max(1, int(workers or OCR_WORKERS)))
     try:
-        futures = [(position, pool.submit(chart_ocr.read_card_lines, data))
+        futures = [(float(position), pool.submit(chart_ocr.read_card_lines, data))
                    for position, data in picks]
-        by_rank = _items_by_rank(items)
-        candidates = chart_playlist.topic_candidates(items)
         for position, future in futures:
             left = limit - (time.time() - started)
             if left <= 0:
@@ -1912,35 +2185,52 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
                 first_error = first_error or f"{type(error).__name__}: {error}"
                 continue
             if not isinstance(result, (tuple, list)) or len(result) != 2:
-                # 打包后的 exe 里出现过 `cannot unpack non-iterable NoneType`
-                # （用户 2026-11-19：119/120 帧都这样、整轮一张没读到）——记清楚是什么类型
                 failed += 1
                 first_error = first_error or f"OCR返回了{type(result).__name__}，不是(卡片, 文本行)"
                 continue
             card, lines = result
             if not chart_ocr.is_usable(card):
                 continue
-            row: dict = {name: card[name] for name in ("得点", "再生", "评论", "收藏", "上周")
-                         if card.get(name)}
-            row["本周"] = card["本周"]
-            row[FRAME_KEY] = "%.3f" % float(position)
-            rank = int(card["本周"])
-            item = _ocr_item_for(row, card, [line for line in lines if line], items, by_rank,
-                                 candidates)
-            if item is None:
-                continue                             # 认不出是哪首曲子的卡片先不用
-            row["曲名"] = str(item.get("title") or item.get("raw_title") or "")
-            if item.get("candidate") == TOPIC and not str(row.get("角标") or "").strip():
-                row["角标"] = TOPIC
-            # 小字已经说了这是番外 / ヒストリー / PICKUP：直接按小字定段，别让它抢主榜的名次
-            section = str(item.get("section") or "").strip()
-            if section == SECTION_EXTRA:
-                row["小节"] = SECTION_EXTRA
-            rows.append(row)
-            # 只有**读全**的卡片才把这一帧算成「已覆盖」（那批就不用再问 AI）；
-            # 只读到名次和一两项的部分卡片照样收成一行，但那一批仍然交给模型复核。
+            readings.append((position, card, [line for line in lines if line]))
             if chart_ocr.is_complete(card):
-                covered.add(_position_key(position))
+                complete_positions.append(position)
+
+        # 同一张卡的多帧投票（用户 2026-12-02）：单帧必然漏格/读花，
+        # 实测连抽 3～5 帧逐格取多数就能拼出与站上一字不差的数字。
+        groups = _group_readings(readings)
+        weak = [group for group in groups if not _group_is_solid(group)]
+        if weak and frames:
+            # 只给「投出来还不完整」的卡补帧：同一位置附近没读过的帧再读几张（有上限）。
+            extra = _extra_frames_for(weak, frames, picks, CARD_VOTES)
+            if extra:
+                logging.info("本地OCR：%d张卡片票数不够，再补读%d帧", len(weak), len(extra))
+                futures = [(float(position), pool.submit(chart_ocr.read_card_lines, data))
+                           for position, data in extra]
+                for position, future in futures:
+                    left = limit - (time.time() - started)
+                    if left <= 0:
+                        break
+                    tried += 1
+                    try:
+                        result = future.result(timeout=left)
+                    except Exception:            # noqa: BLE001
+                        failed += 1
+                        continue
+                    if not isinstance(result, (tuple, list)) or len(result) != 2:
+                        failed += 1
+                        continue
+                    card, lines = result
+                    if chart_ocr.is_usable(card):
+                        readings.append((position, card, [line for line in lines if line]))
+                groups = _group_readings(readings)
+
+        for group in groups:
+            row = _row_from_group(group, items, by_rank, candidates)
+            if row is None:
+                continue
+            rows.append(row)
+            if group.get("complete"):
+                covered.add(_position_key(group["position"]))
     finally:
         pool.shutdown(wait=False)
     elapsed = time.time() - started
@@ -1948,6 +2238,161 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
         logging.warning("本地OCR：%d/%d帧读取出错（例：%s）", failed, tried, first_error)
     logging.info("本地OCR：尝试%d帧 / 成行%d张 / 用时%.1f秒", tried, len(rows), elapsed)
     return rows, covered
+
+
+def _group_readings(readings: Sequence[Tuple[float, Dict[str, str], List[str]]]
+                    ) -> List[dict]:
+    """把「同一张卡」的多帧读数归成一组 → `[{position, cards, lines, complete}]`。
+
+    判同一条：名次相同、且位置挨得近（同一张卡会停留几秒，连续采样点差不到 1%）。
+    没有名次的读数（读到一半）按位置归到最近的一组里充当投票材料。
+    """
+    groups: List[dict] = []
+    for position, card, lines in sorted(readings, key=lambda item: item[0]):
+        rank = str(card.get("本周") or "").strip()
+        target = None
+        for group in reversed(groups):
+            if abs(position - group["position"]) > 0.02:
+                break
+            other = str(group["rank"] or "").strip()
+            if rank and other and rank != other:
+                continue
+            target = group
+            break
+        if target is None:
+            groups.append({"position": position, "rank": rank, "cards": [card],
+                           "lines": [lines], "complete": chart_ocr.is_complete(card)})
+        else:
+            target["cards"].append(card)
+            target["lines"].append(lines)
+            target["complete"] = target["complete"] or chart_ocr.is_complete(card)
+            if not target["rank"]:
+                target["rank"] = rank
+    for group in groups:
+        group["card"] = chart_ocr.vote_cards(group["cards"])
+    return groups
+
+
+def _group_is_solid(group: dict) -> bool:
+    """这一组的投票结果够不够用（数字齐 + 等式成立）。"""
+    card = group.get("card") or {}
+    if not all(str(card.get(name) or "").strip() for name in ("得点", "再生")):
+        return False
+    ok, _why = verify_row(card_from_numbers(card), "")
+    return ok is not False
+
+
+def card_from_numbers(card: dict) -> Dict[str, str]:
+    """OCR 卡片 → 校验用的行（只挑数字列）。"""
+    return {name: str(card.get(name) or "") for name in
+            ("得点", "再生", "评论", "收藏", "点赞", "评论权重", "收藏权重")}
+
+
+def _extra_frames_for(weak: Sequence[dict], frames: Sequence[Tuple[float, bytes]],
+                      picks: Sequence[Tuple[float, bytes]], votes: int
+                      ) -> List[Tuple[float, bytes]]:
+    """给「票数不够」的卡片找几帧没读过的邻近帧 → 补读清单（有上限）。"""
+    used = {_position_key(position) for position, _data in picks}
+    extra: List[Tuple[float, bytes]] = []
+    for group in weak:
+        need = max(0, int(votes) - len(group["cards"]))
+        if not need:
+            continue
+        near = [item for item in frames
+                if abs(float(item[0]) - float(group["position"])) <= 0.012
+                and _position_key(item[0]) not in used]
+        for item in near[:need]:
+            used.add(_position_key(item[0]))
+            extra.append(item)
+    return extra
+
+
+def _row_from_group(group: dict, items: Sequence[dict],
+                    by_rank: Dict[Tuple[str, int], dict], candidates: Sequence[dict]
+                    ) -> Optional[dict]:
+    """一组投票结果 → 表格里的一行（段信息以播放列表为准）。"""
+    card = dict(group.get("card") or {})
+    if not card.get("本周"):
+        return None
+    # 投票后仍缺格时，用计分等式在候选值里挑一组自洽的（拒绝 `收藏=753` 这种瞬时误花）
+    candidates_by_field: Dict[str, List[str]] = {}
+    for single in group.get("cards") or []:
+        for name in ("得点", "再生", "评论", "收藏"):
+            value = str(single.get(name) or "").strip()
+            if value and value not in candidates_by_field.setdefault(name, []):
+                candidates_by_field[name].append(value)
+    card = chart_ocr.solve_numbers(card, candidates_by_field)
+    lines = [line for group_lines in group.get("lines") or [] for line in group_lines]
+    row: dict = {name: card[name] for name in ("得点", "再生", "评论", "收藏", "上周",
+                                               "评论权重")
+                 if card.get(name)}
+    row["本周"] = card["本周"]
+    row[FRAME_KEY] = "%.3f" % float(group["position"])
+    try:
+        number = int(card["本周"])
+    except (TypeError, ValueError):
+        return None
+    item = _ocr_item_for(row, card, lines, items, by_rank, candidates)
+    if item is None:
+        return None                                 # 认不出是哪首曲子的卡片先不用
+    row["曲名"] = str(item.get("title") or item.get("raw_title") or "")
+    if item.get("candidate") == TOPIC and not str(row.get("角标") or "").strip():
+        row["角标"] = TOPIC
+    # 小字已经说了这是番外 / ヒストリー / PICKUP：直接按小字定段，别让它抢主榜的名次
+    section = str(item.get("section") or "").strip()
+    if section == SECTION_EXTRA:
+        row["小节"] = SECTION_EXTRA
+    return row
+
+
+def _card_triples(frames: Sequence[Tuple[float, bytes]], budget: int
+                  ) -> List[Tuple[float, bytes]]:
+    """按「每处连读 3 帧」的方式挑帧 —— 多帧投票的前提。
+
+    用户 2026-12-02 的实测：同一张卡连抽 3～5 帧逐格取多数，能拼出与站上一字不差的数字；
+    但 `_spread_frames()` 是均匀撒点的，同一张卡常常只被撒到 1 帧，投不了票。
+    所以改成「挑 1/3 数量的位置，每个位置把相邻的 3 帧一起读」：这些帧本来就属于同一张卡。
+
+    首尾两端补不齐 3 帧时（第 0 帧没有前一帧），用 `_spread_frames()` 里还没选中的帧补满
+    `budget` —— 预算既然已经付了，就多覆盖一点时间轴。
+    """
+    if not frames:
+        return []
+    total = len(frames)
+    limit = max(1, int(budget or OCR_FRAME_BUDGET))
+    groups = max(1, limit // CARD_VOTES)
+    # 中心点要留出前后各一帧，否则第 0 帧没有「前一帧」、末帧没有「后一帧」，
+    # 首尾那张卡就永远只有 1～2 帧可投票，片尾的整页表更是直接漏掉。
+    if total < 3:
+        centers = [min(index, total - 1) for index in range(groups)]
+    elif groups == 1:
+        centers = [total // 2]
+    else:
+        first, last = 1, total - 2
+        step = (last - first) / float(groups - 1)
+        centers = [int(round(first + index * step)) for index in range(groups)]
+    picks: List[Tuple[float, bytes]] = []
+    seen: set = set()
+    for center in centers:
+        for offset in (-1, 0, 1):
+            position = center + offset
+            if 0 <= position < total:
+                key = _position_key(frames[position][0])
+                if key in seen:
+                    continue
+                seen.add(key)
+                picks.append(frames[position])
+    if len(picks) < limit:
+        for item in _spread_frames(frames, limit):
+            if len(picks) >= limit:
+                break
+            key = _position_key(item[0])
+            if key in seen:
+                continue
+            seen.add(key)
+            picks.append(item)
+    picks.sort(key=lambda pair: float(pair[0]))
+    return picks
 
 
 def _spread_frames(frames: Sequence[Tuple[float, bytes]], budget: int
@@ -2372,4 +2817,5 @@ __all__ = ["recognize", "skeleton_rows", "parse_reply", "parse_payload", "normal
            "SECTION_ORDER", "BADGE_ALIASES", "FRAME_KEY", "TOPIC_WINDOW", "BACKFILL_BUDGET",
            "BACKFILL_PROMPT", "build_backfill_prompt", "clean_last_rank",
            "TABLE_PROMPT", "verify_row", "expected_score", "repair_row", "repair_numbers",
-           "merge_table", "reread_targets", "WEIGHT_BOUNDS", "SCORE_TOLERANCE"]
+           "merge_table", "reread_targets", "WEIGHT_BOUNDS", "SCORE_TOLERANCE",
+           "sanitize_table", "fill_from_table", "dedupe_numbers", "fix_ranks_by_title"]

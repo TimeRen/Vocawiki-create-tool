@@ -26,6 +26,28 @@ class ParseCardTest(unittest.TestCase):
         self.assertEqual("0.95", card["评论权重"])
         self.assertEqual("20", card["收藏权重"])
 
+    def test_percentage_line_is_not_the_mylist_count(self):
+        """用户 2026-12-02 的 #63 第 13 名：`MVLIST` 下面是 `×20`、`1.32%`、`14`。
+
+        `1.32%` 是「上周比」那一行，以前被压成 `132` 当成收藏数，整列收藏都错
+        （14→132、41→63、2→186）。
+        """
+        lines = ["13", "LASTWEEK", "15", "TOTAL", "1,378", "VIEH", "1,055",
+                 "COMMENT", "X0.95", "46", "MVLIST", "X20", "1.32%", "14",
+                 "DATE", "2010年01月14日", "20:09:12", "MOVIEID", "nm9386251"]
+        card = co.parse_card(lines)
+        self.assertEqual("1378", card["得点"])
+        self.assertEqual("1055", card["再生"])
+        self.assertEqual("46", card["评论"])
+        self.assertEqual("14", card["收藏"], "`1.32%` 是比值，不是收藏数")
+        self.assertEqual("0.95", card["评论权重"])
+
+    def test_plain_number_rejects_weights_and_percentages(self):
+        self.assertIsNone(co._plain_number("1.32%"))
+        self.assertIsNone(co._plain_number("X20"))
+        self.assertIsNone(co._plain_number("0.98"))
+        self.assertEqual(1870, co._plain_number("1,870"))
+
     def test_weights_parser_ignores_out_of_range_numbers(self):
         weights = co.parse_weights(["COMMENT", "X20/4.26%", "MYLIST", "X20"])
         self.assertEqual("20", weights.get("收藏权重"))

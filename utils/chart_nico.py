@@ -567,9 +567,29 @@ BRACKET_ARTIST_RE = re.compile(r"^\[(?:UTAU|VOCALOID|ボカロ|VOICEROID)\]\s*"
                                r"(?P<artist>[^\s]{1,24})\s+(?P<title>[^\n]{2,60})$")
 # 同一个句式但歌手名带空格（`[UTAU]犬音 へいわ 耳のあるロボットの唄`）
 BRACKET_ENGINE_RE = re.compile(r"^\[(?:UTAU|VOCALOID|ボカロ|VOICEROID)\]\s*(?P<rest>[^\n]{2,80})$")
+# `A×B／X`：左边是歌姬组合、`／` 右边才是曲名（`初音ミク×雪歌ユフ／向こう（オリジナル）`）
+MIX_SLASH_RE = re.compile(r"^[^\n／/]{0,40}?[×ｘ][^\n／/]{0,40}?[／/]\s*"
+                          r"(?P<title>[^\n／/]{1,80}?)\s*"
+                          r"(?:[（(]\s*(?:オリジナル|カバー|新音源)\s*[）)])?\s*$")
+# `X vo.Y`：曲名 + 空白 + `vo.` 歌姬（`水底　vo.初音ミク・根音ネネ`）
+VO_RE = re.compile(r"^(?P<title>[^\n]{1,80}?)\s+[vVｖＶ][oOｏＯ][.．]\s*[^\n]{1,60}$")
+# `Aが歌う『X』`（`ゆっくりが歌う『LEVEL5-Judgelight-』`）
+GA_UTAU_RE = re.compile(r"^[^\n『「]{1,40}?が歌う\s*[『「](?P<title>[^』」]{1,80})[』」]\s*$")
+# `Aで「X」`（`UTAU三人娘で「エレクトロワールド」`）。只认 `「」`：`和音マコで『ワールドイズマイン』`
+# 是站上原样的曲名，不能切（既有用例盯着这一点）。
+DE_QUOTED_RE = re.compile(r"^[^\n『「]{1,40}?で\s*「(?P<title>[^』」]{1,80})」\s*$")
+# `Aに「X」を歌ってもらった`（`重音テトに「炉心融解」を歌ってもらった`）
+NI_QUOTED_RE = re.compile(r"^[^\n『「]{1,30}?に\s*[『「](?P<title>[^』」]{1,80})[』」]\s*を?歌")
+# `[歌姫]X[オリジナル]`（`[重音テト]アネモネの涙[オリジナル]`）—— 半角方括号包住的版式词
+LEAD_TAG_RE = re.compile(r"^\[[^\[\]]{1,30}\]\s*(?P<title>[^\[\]]{1,80}?)\s*"
+                         r"(?:\[[^\[\]]{0,24}\])?\s*$")
 # 曲名尾部的噪声：`（一番のみ）`、`(ry 画質修正版`
 TITLE_TAIL_NOISE_RES = (
     re.compile(r"\s*[（(]\s*(?:一番のみ|ワンコーラス|short|フル|full)\s*[）)]\s*$", re.I),
+    # `Song of WING（紙芝居PV付）` / `初音ミクの消失-DEAD END- (修正版)`：版式附注，不是曲名
+    # （用户 2026-12-02 的 #63）
+    re.compile(r"\s*[（(]\s*(?:紙芝居\s*PV\s*付|修正版|リテイク|再うp|再投稿|高音質|"
+               r"フルver\.?|full\s*ver\.?|オリジナル|新音源|カバー)\s*[）)]\s*$", re.I),
     re.compile(r"\s*\((?:ry)[^)]*\)?\s*.*$", re.I),
     re.compile(r"\s*・カバー\s*$"),
 )
@@ -670,6 +690,9 @@ def _trim_to_song_title(text: str) -> str:
     """`「X」/歌姬`、`前缀「X」（歌姬）`、`A×B・X`、`前缀N人で『X』`、`Xの「Y」`、
     `A - B`、`…でオリジナル曲：Y`、`Xオリジナル曲「Y」`、`[UTAU]歌手 曲名` → `X`。
 
+    用户 2026-12-02（#63 一次补齐）：`A×B／X`、`X vo.Y`、`Aが歌う『X』`、`Aで「X」`、
+    `[歌姫]X[オリジナル]`、`Aに「X」を歌ってもらった`、`AでX`（A 是歌姬）。
+
     取不出来返回空串（调用方原样保留原文）。
     """
     raw = str(text or "").strip()
@@ -680,6 +703,8 @@ def _trim_to_song_title(text: str) -> str:
                              (VOCALIST_MIX_RE, 2), (ONE_BRACKET_RE, 2),
                              (NO_QUOTED_RE, 2), (DE_ORIGINAL_RE, 2),
                              (ORIGINAL_QUOTED_RE, 2),
+                             (MIX_SLASH_RE, 2), (GA_UTAU_RE, 2), (DE_QUOTED_RE, 2),
+                             (NI_QUOTED_RE, 2), (VO_RE, 2),
                              (DASH_TITLE_RE, 2)):
         match = pattern.match(raw)
         if not match:
@@ -687,7 +712,38 @@ def _trim_to_song_title(text: str) -> str:
         title = _compact_title(match.group("title"))
         if len(title) >= minimum:
             return title
+    leader = _de_vocalist_title(raw)
+    if leader:
+        return leader
+    tagged = LEAD_TAG_RE.match(raw)
+    if tagged:
+        title = _compact_title(tagged.group("title"))
+        if len(title) >= 2:
+            return title
     return ""
+
+
+def _de_vocalist_title(text: str) -> str:
+    """`AでX`（A 是**已知歌姬**）→ `X`。
+
+    用户 2026-12-02：#63 番外第 4 名 `重音テトで炉心融解` 的曲名是 `炉心融解`。
+    只在左边确确实实是歌姬名时才切 —— 否则 `カラオケで歌ってみた` 这类会被切坏。
+    """
+    match = re.match(r"^(?P<who>[^\n]{2,20}?)で\s*(?P<title>[^\n]{2,80})$",
+                     str(text or "").strip())
+    if not match:
+        return ""
+    who = title_match_key(_compact_title(match.group("who")))
+    if not who:
+        return ""
+    try:
+        known = vocalist_lookup()
+    except Exception:                            # noqa: BLE001 - 名字表读不出来就不切
+        return ""
+    if who not in known:
+        return ""
+    title = _compact_title(match.group("title"))
+    return title if len(title) >= 2 else ""
 
 
 def _compact_title(title: str) -> str:
@@ -925,8 +981,8 @@ def clean_producer(name: object, vocalist: object = "") -> str:
     return stripped
 
 
-COVER_WORDS = ("カバー", "歌ってみた", "歌ってもら", "歌わせて", "トレス", "翻唱", "covered by",
-               "cover")
+COVER_WORDS = ("カバー", "歌ってみた", "歌ってもら", "歌わせて", "が歌う", "トレス", "翻唱",
+               "covered by", "cover")
 # 明显是原创的字样：只有它们、没有任何翻唱字样时才判「不是翻唱」
 ORIGINAL_WORDS = ("オリジナル", "書き下ろし", "新曲", "original")
 # 简介里「这是在翻唱」的线索（标题/tag 没写时再看简介）

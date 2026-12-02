@@ -200,6 +200,27 @@ class AlignTest(unittest.TestCase):
         self.assertEqual([], list(stat["dropped"]), "同一首曲子的另一张卡不该算「不在列表里」")
         self.assertEqual(1, stat["merged"])
 
+    def test_history_rows_carry_no_numbers(self):
+        """用户 2026-12-02：HISTORY / OP / ED 在条目里只写曲名与 id。"""
+        ocr = [{"本周": "1", "曲名": "ぽっぴっぽー", "得点": "826", "再生": "291",
+                "评论": "16", "收藏": "26", "评论权重": "0.95"}]
+        items = [item("sm5909001", "ぽっぴっぽー", cp.MAIN, 1, badge=cp.HISTORY)]
+        rows, _stat = cp.align(ocr, items, 20)
+        self.assertEqual(1, len(rows))
+        self.assertEqual("HISTORY", rows[0]["角标"])
+        for name in ("得点", "再生", "评论", "收藏", "评论权重"):
+            self.assertNotIn(name, rows[0], "HISTORY 行不该带数字")
+
+    def test_merged_pickup_cards_keep_the_numbered_one(self):
+        # 同一首曲子的两张卡（TOPIC 段那张没号码、整页表那张有）仍然并成一行
+        ocr = [{"曲名": "朝食（あさ）"},
+               {"本周": "44", "曲名": "朝食（あさ）", "得点": "1120"}]
+        rows, stat = cp.align(ocr, [item("nm8744495", "朝食（あさ）", badge=cp.PICKUP)], 20)
+        self.assertEqual(1, len(rows))
+        self.assertEqual("44", rows[0]["本周"])
+        self.assertEqual("1120", rows[0]["得点"])
+        self.assertEqual(1, stat["merged"])
+
     def test_garbled_ocr_title_still_matches(self):
         ocr = [{"本周": "3", "曲名": "アイマスの3人で驫?～とぅりぷるか～", "得点": "5000"}]
         items = [item("sm8752783", "アイマスの3人で驫龤～とりぷるばか～", cp.EXTRA, 3)]

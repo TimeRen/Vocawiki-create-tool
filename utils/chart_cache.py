@@ -30,7 +30,10 @@ FOLDER_NAME = ".chart_cache"
 # v4（用户 2026-11-19）：段信息改由官方播放列表决定、番外不再被主榜吞掉、PICKUP/TOPIC
 # 从末尾整页表借名次、重复行合并 —— 第 61 期那份 36 行（零角标、无 HISTORY/ED、
 # 番外只剩 11/12、`モーションブラーテスト` 三份）必须重识别。
-CACHE_VERSION = 4
+# v5（用户 2026-12-02）：数字改由多帧投票 + 整页表自检/按名次回填、评论权重改读印刷值、
+# 名次按整页表曲名纠正、HISTORY/OP/ED 不再带数字、曲名新增 8 种句式 —— 第 63 期那份
+# （数字串行、三行共用一组数字、番外被写成主榜数字）必须重识别。
+CACHE_VERSION = 5
 # 一份缓存里的固定字段（多出来的键照样保留，只是这几个必须有）
 WORK_FIELDS = ("video_id", "uploader", "publish", "start", "end", "rule", "description",
                "bilibili", "notes", "frames", "source", "playlist")

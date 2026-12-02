@@ -600,6 +600,26 @@ class CleanTitleTest(unittest.TestCase):
                          cn.clean_song_title("テッドテッド★ナイトフィー(ry 画質修正版"))
         self.assertEqual("私の時間", cn.clean_song_title("重音テトで『私の時間』(一番のみ)"))
 
+    def test_titles_from_chart_63(self):
+        """用户 2026-12-02 的 #63：这几种写法都要取到曲名。"""
+        self.assertEqual("向こう", cn.clean_song_title("初音ミク×雪歌ユフ／向こう（オリジナル）"))
+        self.assertEqual("水底", cn.clean_song_title("水底　vo.初音ミク・根音ネネ"))
+        self.assertEqual("LEVEL5-Judgelight-",
+                         cn.clean_song_title("ゆっくりが歌う『LEVEL5-Judgelight-』"
+                                             "【とある科学の超電磁砲OP2】"))
+        self.assertEqual("エレクトロワールド",
+                         cn.clean_song_title("【UTAU】UTAU三人娘で「エレクトロワールド」【MMD】"))
+        self.assertEqual("アネモネの涙", cn.clean_song_title("[重音テト]アネモネの涙[オリジナル]"))
+        self.assertEqual("Song of WING",
+                         cn.clean_song_title("【UTAU】　Song of  WING（紙芝居PV付）"
+                                             "　【重音テトオリジナル曲】"))
+        self.assertEqual("初音ミクの消失-DEAD END-",
+                         cn.clean_song_title("【UTAU】初音ミクの消失-DEAD END-【桃音モモ】"
+                                             "【ミクカバー】(修正版)"))
+        self.assertEqual("炉心融解",
+                         cn.clean_song_title("重音テトに「炉心融解」を歌ってもらった【Full ver.】"))
+        self.assertEqual("炉心融解", cn.clean_song_title("【ＵＴＡＵ】重音テトで炉心融解【講座】"))
+
     def test_plain_titles_survive(self):
         for title in ("GO MY WAY", "a day in the loop.", "オーバーザドリーム", "マクロスじゃなくてテトロス"):
             self.assertEqual(title, cn.clean_song_title(title))
