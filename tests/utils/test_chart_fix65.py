@@ -42,6 +42,19 @@ class CleanWeightTest(unittest.TestCase):
         self.assertEqual("", cr.clean_weight("abc"))
         self.assertEqual("", cr.clean_weight(None))
 
+    def test_unsolvable_row_does_not_get_an_out_of_range_weight(self):
+        """区间整体在 0.3～1.2 之外时不能把端点（10.1）当权重写上去。"""
+        row = {"得点": "1002", "再生": "500", "评论": "10", "收藏": "20",
+               "评论权重": "0.9"}
+        solved = cr.solve_weight(row, "2008")
+        self.assertEqual("printed", solved["source"])
+        self.assertEqual("0.9", solved["weight"])
+        bad = {"得点": "1002", "再生": "500", "评论": "10", "收藏": "20",
+               "评论权重": "12.92"}
+        self.assertEqual("none", cr.solve_weight(bad, "2008")["source"])
+        cr.apply_weights([bad], "2008")
+        self.assertNotIn("评论权重", bad)
+
     def test_two_decimal_format(self):
         self.assertEqual("0.90", cr.clean_weight("0.9"))
         self.assertEqual("0.94", cr.clean_weight("0.94"))
@@ -88,6 +101,16 @@ class FixRanksByTitleTest(unittest.TestCase):
         table = {"126": {"曲名": "右肩の蝶"}, "22": {"曲名": "ぜんぜん別の曲"}}
         self.assertEqual(1, cr.fix_ranks_by_title([row], table))
         self.assertEqual("126", row["本周"])
+
+    def test_playlist_rank_is_protected_without_number_evidence(self):
+        """#65：播放列表已经给了第 10 名，整页表第 61 行只有标题像，不能把名次改走。"""
+        row = {"本周": "10", "曲名": "自分ルール", "id": "sm9549111", "_序": "9",
+               "再生": "2106", "评论": "58", "收藏": "42"}
+        table = {"10": {"曲名": "別の曲"},
+                 "61": {"曲名": "自分ルール", "得点": "377", "再生": "302",
+                        "评论": "16", "收藏": "3"}}
+        self.assertEqual(0, cr.fix_ranks_by_title([row], table))
+        self.assertEqual("10", row["本周"])
 
     def test_rank_is_changed_when_numbers_agree(self):
         row = {"本周": "22", "曲名": "右肩の蝶", "得点": "100", "再生": "90",

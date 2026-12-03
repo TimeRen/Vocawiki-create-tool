@@ -977,6 +977,18 @@ def solve_weight(row: dict, rule: str = "") -> dict:
         result["source"] = "printed"
         return result
     bound_low, bound_high = WEIGHT_BOUNDS["评论权重"]
+    if high < bound_low or low > bound_high:
+        # 用户 2026-12-03（#65 的 Toolforge 验证）：公式反解出的区间完全在合理范围外
+        # 说明这一行的数字本身有问题，不能把区间端点（可能 10.1 / 12.9）当权重写上去。
+        # 印刷值本身在范围内就保留，否则留空，交给 verify/审计点名。
+        if printed is not None and bound_low <= printed <= bound_high:
+            result["weight"] = _round(printed)
+            result["source"] = "printed"
+        else:
+            result["weight"] = ""
+            result["source"] = "none"
+            result["note"] = "得点与公式无解，评论权重留空待核对"
+        return result
     value = _solved_weight(low, high, bound_low, bound_high)
     result["weight"] = _round(value)
     result["source"] = "solved"
@@ -1013,6 +1025,13 @@ def apply_weights(rows: Sequence[dict], rule: str = "") -> Dict[str, list]:
     kept = 0
     for row in rows or []:
         solved = solve_weight(row, rule)
+        if solved["source"] == "none":
+            # 公式反解无解、印刷值又越界：这格不能留在行里（写进条目就是 12.92 这种）
+            printed = _number(row.get("评论权重"))
+            bound_low, bound_high = WEIGHT_BOUNDS["评论权重"]
+            if printed is not None and not bound_low <= printed <= bound_high:
+                row.pop("评论权重", None)
+            continue
         if not solved["weight"]:
             continue
         current = str(row.get("评论权重") or "").strip()
@@ -2020,12 +2039,22 @@ def fix_ranks_by_title(rows: Sequence[dict], table: Dict[str, dict]) -> int:
                 best, best_score = number, score
         if best is None or best_score < 0.8 or best_score - now_score < 0.25:
             continue
-        # 用户 2026-12-03（#65）：`自分ルール` 被从第 10 名改到第 61 名，因为表里
-        # 第 61 名的曲名被读成 `自分ルール`。名次是播放列表给的、数字是本行的，表行
-        # 想改这两样就必须**两边都对得上**：数字对不上就不改（留给 fill/审计）。
+        # 用户 2026-12-03（#65）：`自分ルール` 被从第 10 名改到第 61 名、`鳥の詩` 的
+        # TOPIC 179 被表里第 45 名顶掉 —— 都是整页表读串了名次。名次是播放列表给的、
+        # 数字是本行的，表行想改这两样就必须**两边都对得上**：
+        # * 播放列表已经给了名次（align 写了 id/_序）时，要求表行数字与本行一致才允许改；
+        # * 否则（卡片名次）沿用原来的「有数字就必须一致」。
         candidate = table.get(best) or {}
-        if _number(row.get("得点")) is not None and _number(row.get("再生")) is not None \
-                and not _numbers_agree(candidate, row):
+        numbers_known = _number(row.get("得点")) is not None \
+            and _number(row.get("再生")) is not None
+        aligned = bool(str(row.get("id") or "").strip()) \
+            and str(row.get("_序") or "").strip()
+        if aligned:
+            if not (numbers_known and _numbers_agree(candidate, row)):
+                logging.info("榜单：第%s行是播放列表给的名次，整页表第%s行没有数字佐证，不改",
+                             current, best)
+                continue
+        elif numbers_known and not _numbers_agree(candidate, row):
             logging.info("榜单：第%s行按整页表曲名应改为%s，但数字与该表行不符，先不改（%s）",
                          current, best, row.get("曲名"))
             continue
