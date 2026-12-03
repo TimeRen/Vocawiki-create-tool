@@ -139,6 +139,12 @@ chart: !ChartConfig
   # 单个 mp4 直链（非 HLS 分片）时按 Range 分块拉，每发一次新请求单连接限速就重置一次。
   # 0 = 不分块（HLS 分片本身就小，分块反而更慢，实测 771KB/s vs 1146KB/s）。
   download_chunk_size: 0
+  # niconico 有一部分老稿件只对日本 IP 开放（yt-dlp 报 geo restriction）：给 yt-dlp 用的代理。
+  # 留空 = 用文件顶部的 proxies；想单独指定日本节点就填这里；direct / none = 直连。
+  download_proxy: ""
+  # 需要登录的稿件（yt-dlp 报 Sensitive content, login required）：Netscape 格式 cookies.txt。
+  # 留空时自动找程序目录下的 niconico_cookies.txt。
+  nico_cookies: ""
   # 顺手按榜单标题搜一次 bilibili 转载，找到就写 {{BilibiliVideo}}
   bilibili_search: true
   # 识别提示词的补充要求（留空用内置提示词）

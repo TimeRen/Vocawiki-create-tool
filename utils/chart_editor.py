@@ -524,7 +524,19 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
         work.rows = [ChartRow.from_recognized(row) for row in recognized]
         report_missing(work.rows)
     else:
-        logging.warning("一帧都没取到，榜单表格留空，请在「榜单」页里手填")
+        # 用户 2026-12-04 的 #66：这个稿件只对日本 IP 开放（yt-dlp 报 geo restriction），
+        # 下载和浏览器截图都拿不到帧。以前这里只留空表；现在把「为什么」写进日志/备注，
+        # 并按播放列表摆好骨架（曲名 / id 齐全），至少能在「榜单」页手填数字。
+        reason = chart_video.last_error() or "下载 / 抽帧没成功"
+        logging.error("榜单视频取不到：%s", reason)
+        reporter.at("extract", f"榜单视频取不到：{reason}")
+        reporter.note(f"视频取不到：{reason}")
+        note = f"视频取不到：{reason}"
+        work.notes = f"{work.notes}；{note}" if str(work.notes or "").strip() else note
+        recognized = chart_recognize.skeleton_rows(work.playlist or [],
+                                                   int(cfg.main_limit or 0))
+        work.rows = [ChartRow.from_recognized(row) for row in recognized]
+        report_missing(work.rows)
     ui.check_run_cancelled()
     reporter.at("enrich", "正在补全稿件编号…", 0.0)
 

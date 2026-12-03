@@ -129,6 +129,67 @@ def download_tuning() -> Tuple[int, int]:
     return max(1, parallel), max(0, chunk)
 
 
+def download_settings() -> Tuple[str, str]:
+    """榜单视频下载要用的 `(代理, cookies 文件)`（用户 2026-12-04 的 #66）。
+
+    niconico 有一部分老稿件**只对日本 IP 开放**（yt-dlp 报 `This video is not available
+    from your location due to geo restriction`），还有一部分要登录（`Sensitive content,
+    login required`）。以前 `download()` 没把代理/凭据交给 yt-dlp，所以即使用户在设置里
+    配了日本代理也照样失败。现在：
+
+    * 代理：`chart.download_proxy` 优先；留空用 config.yaml 顶部的 `proxies`；
+      填 `direct` / `none` = 直连；
+    * cookies：`chart.nico_cookies` 优先；留空自动找程序目录的 `niconico_cookies.txt`。
+    """
+    proxy = cookies = ""
+    try:
+        from config.config import get_config, get_resource_path
+
+        config = get_config()
+        chart = getattr(config, "chart", None)
+        raw_proxy = getattr(chart, "download_proxy", "")
+        proxy = str(raw_proxy or "").strip() if isinstance(raw_proxy, str) else ""
+        if not proxy:
+            raw_proxy = getattr(config, "proxies", "")
+            proxy = str(raw_proxy or "").strip() if isinstance(raw_proxy, str) else ""
+        if proxy.lower() in ("direct", "none", "off"):
+            proxy = ""
+        raw_cookies = getattr(chart, "nico_cookies", "")
+        cookies = str(raw_cookies or "").strip() if isinstance(raw_cookies, str) else ""
+        if not cookies:
+            try:
+                candidate = str(get_resource_path("niconico_cookies.txt"))
+            except Exception:                    # noqa: BLE001 - 拿不到程序目录就跳过
+                candidate = ""
+            if candidate and Path(candidate).is_file():
+                cookies = candidate
+    except Exception as error:                   # noqa: BLE001 - 没配置也要能下载
+        logging.debug("读不到下载代理/cookies配置：%s", error)
+    return proxy, cookies
+
+
+def _download_error_hint(message: str) -> str:
+    """yt-dlp 的下载错误 → 给用户的中文处理建议（空串 = 认不出，不硬编）。"""
+    low = str(message or "").lower()
+    if "geo restriction" in low or "available in japan" in low:
+        return ("这个稿件只对日本IP开放：请把代理切到日本节点（config.yaml 的proxies"
+                "或chart.download_proxy），工具会用yt-dlp的--proxy走它")
+    if "sensitive" in low or "login required" in low or "ログイン" in low:
+        return ("这个稿件需要登录niconico：浏览器登录后导出Netscape格式cookies.txt，"
+                "放到程序目录niconico_cookies.txt（或config.yaml的chart.nico_cookies）")
+    if "proxy" in low or "timed out" in low or "timeout" in low or "connection" in low:
+        return "连不上niconico或代理：检查代理是否在线，换个节点再试"
+    return ""
+
+
+_LAST_ERROR = ""
+
+
+def last_error() -> str:
+    """最近一次下载失败的原因（给界面提示用；成功时是空串）。"""
+    return _LAST_ERROR
+
+
 def download(video_id: str, folder: Path, max_height: int = MIN_HEIGHT,
              cancel: Optional[Callable[[], None]] = None,
              progress: Optional[Callable[[float, str], None]] = None
@@ -198,11 +259,21 @@ def download(video_id: str, folder: Path, max_height: int = MIN_HEIGHT,
         **({"http_chunk_size": chunk} if chunk > 0 else {}),
         "progress_hooks": [hook],
     }
+    global _LAST_ERROR
+    _LAST_ERROR = ""
+    proxy, cookies = download_settings()
+    if proxy:
+        options["proxy"] = proxy
+    if cookies:
+        if Path(cookies).is_file():
+            options["cookiefile"] = cookies
+        else:
+            logging.warning("配置的niconico cookies文件不存在：%s", cookies)
     if not hls_decrypter_available():
         logging.warning("没装pycryptodomex：榜单视频的加密HLS只能交给ffmpeg单连接下载，"
                         "实测只有30KB/s（装了能到1MB/s，pip install pycryptodomex）")
-    logging.info("榜单视频%s开始下载（并发%d路，分块%s）", video_id, parallel,
-                 f"{chunk // 1024 // 1024}MB" if chunk else "关")
+    logging.info("榜单视频%s开始下载（并发%d路，分块%s，代理%s）", video_id, parallel,
+                 f"{chunk // 1024 // 1024}MB" if chunk else "关", proxy or "直连")
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
@@ -210,7 +281,10 @@ def download(video_id: str, folder: Path, max_height: int = MIN_HEIGHT,
     except Exception as e:                       # noqa: BLE001 - 下载失败就走浏览器
         if _is_cancelled(e):
             raise
-        logging.warning("下载榜单视频%s失败：%s", video_id, e)
+        hint = _download_error_hint(str(e))
+        _LAST_ERROR = hint or str(e)
+        logging.warning("下载榜单视频%s失败：%s%s", video_id, e,
+                        f"（{hint}）" if hint else "")
         return None, 0.0
     if not path.exists():
         candidates = sorted(folder.glob(f"{video_id}.*"))

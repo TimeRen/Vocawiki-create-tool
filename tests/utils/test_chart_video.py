@@ -459,5 +459,112 @@ class DownloadTuningTest(unittest.TestCase):
             self.assertEqual((cv.FRAGMENT_PARALLEL, cv.HTTP_CHUNK_SIZE), cv.download_tuning())
 
 
+class DownloadAccessTest(unittest.TestCase):
+    """#66 复盘：yt-dlp 必须拿到代理/cookies，失败原因要能说清（2026-12-04）。"""
+
+    def _options_with(self, chart, config_proxies=""):
+        seen = {}
+
+        class FakeYDL:
+            def __init__(self, options):
+                seen.update(options)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def extract_info(self, _url, download=True):
+                (folder / "sm1.mp4").write_bytes(b"x")
+                return {"id": "sm1", "ext": "mp4", "duration": 60.0}
+
+            def prepare_filename(self, info):
+                return str(folder / f"{info['id']}.mp4")
+
+        fake_config = mock.Mock()
+        fake_config.chart = chart
+        fake_config.proxies = config_proxies
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with mock.patch.object(cv, "ytdlp_available", return_value=True), \
+                 mock.patch.object(cv, "_probe_duration", return_value=60.0), \
+                 mock.patch.dict("sys.modules", {"yt_dlp": mock.Mock(YoutubeDL=FakeYDL)}), \
+                 mock.patch("config.config.get_config", return_value=fake_config), \
+                 mock.patch("config.config.get_resource_path", return_value=""):
+                cv.download("sm1", folder)
+        return seen
+
+    def _chart(self, **values):
+        chart = mock.Mock()
+        chart.download_parallel = cv.FRAGMENT_PARALLEL
+        chart.download_chunk_size = 0
+        chart.download_proxy = ""
+        chart.nico_cookies = ""
+        for key, value in values.items():
+            setattr(chart, key, value)
+        return chart
+
+    def test_global_proxies_is_passed_to_ytdlp(self):
+        options = self._options_with(self._chart(), "http://127.0.0.1:7897")
+        self.assertEqual("http://127.0.0.1:7897", options.get("proxy"))
+
+    def test_chart_download_proxy_overrides_global(self):
+        options = self._options_with(
+            self._chart(download_proxy="http://jp.example:1080"), "http://127.0.0.1:7897")
+        self.assertEqual("http://jp.example:1080", options.get("proxy"))
+
+    def test_direct_disables_the_proxy(self):
+        options = self._options_with(self._chart(download_proxy="direct"),
+                                     "http://127.0.0.1:7897")
+        self.assertNotIn("proxy", options)
+
+    def test_cookies_file_is_passed(self):
+        with tempfile.TemporaryDirectory() as name:
+            cookies = Path(name) / "niconico_cookies.txt"
+            cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            options = self._options_with(self._chart(nico_cookies=str(cookies)))
+            self.assertEqual(str(cookies), options.get("cookiefile"))
+
+    def test_geo_error_gets_a_japan_proxy_hint(self):
+        hint = cv._download_error_hint(
+            "ERROR: [niconico] sm1: This video is not available from your location due to "
+            "geo restriction")
+        self.assertIn("日本", hint)
+
+    def test_login_error_gets_a_cookies_hint(self):
+        hint = cv._download_error_hint("ERROR: [niconico] sm1: Sensitive content, login required")
+        self.assertIn("cookies", hint)
+
+    def test_failed_download_remembers_the_reason(self):
+        class FailingYDL:
+            def __init__(self, _options):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def extract_info(self, _url, download=True):
+                raise RuntimeError("This video is not available from your location due to "
+                                   "geo restriction")
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            fake_config = mock.Mock()
+            fake_config.chart = self._chart()
+            fake_config.proxies = ""
+            with mock.patch.object(cv, "ytdlp_available", return_value=True), \
+                 mock.patch.dict("sys.modules", {"yt_dlp": mock.Mock(YoutubeDL=FailingYDL)}), \
+                 mock.patch("config.config.get_config", return_value=fake_config), \
+                 mock.patch("config.config.get_resource_path", return_value=""):
+                path, _duration = cv.download("sm1", folder)
+        self.assertIsNone(path)
+        self.assertIn("日本", cv.last_error())
+        self.assertEqual([], list(folder.glob("*.mp4")))
+
+
 if __name__ == "__main__":
     unittest.main()

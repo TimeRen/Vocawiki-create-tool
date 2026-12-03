@@ -111,6 +111,15 @@ class ChartConfig(yaml.YAMLObject):
     # 每发一次新请求，单连接限速就重置一次（#305 的修法）。0 = 不分块。
     # niconico 的 HLS 分片只有 185KB，再叠 10MB 分块反而更慢（实测 771KB/s vs 1146KB/s）。
     download_chunk_size: int = 0
+    # 下载榜单视频时交给 yt-dlp 的代理。**niconico 有一部分老稿件只对日本 IP 开放**
+    # （yt-dlp 报 `This video is not available from your location due to geo restriction`）。
+    # 留空 = 用 config.yaml 顶部的 `proxies`；想单独给下载走日本节点就填这里；
+    # 填 `direct` / `none` 表示连代理都不用（直连）。
+    download_proxy: str = ""
+    # 需要登录的稿件（yt-dlp 报 `Sensitive content, login required`）：Netscape 格式的
+    # cookies.txt（浏览器装「Get cookies.txt LOCALLY」这类扩展导出）。留空时自动找
+    # 程序目录下的 `niconico_cookies.txt`。
+    nico_cookies: str = ""
     # 顺手按榜单标题搜一次 bilibili 转载，找到就写 {{BilibiliVideo}}（用户 2026-11-15 的条目样例里有）
     bilibili_search: bool = True
     # 「榜单表」识别时附在默认提示词后面的补充要求（留空用内置提示词）
