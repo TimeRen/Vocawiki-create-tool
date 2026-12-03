@@ -1482,7 +1482,7 @@ def _table_pass(cfg: dict, spec: ChartSpec, index: int,
                 absorb(work(retry[start:start + group_size]))
                 asked_groups += 1
             if asked_groups:
-                logging.info("榜单：补读整页表 %d 组后读到%d行", asked_groups, len(table))
+                logging.info("榜单：补读整页表%d组后读到%d行", asked_groups, len(table))
     if len(table) < TABLE_MIN_ROWS:
         if table:
             logging.info("榜单：整页表只读到%d行（少于%d行），不作为第二来源", len(table),
