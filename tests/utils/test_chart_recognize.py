@@ -307,12 +307,14 @@ class TableFrameTest(unittest.TestCase):
         self.assertEqual([], cr._table_frames([self._frame(0.5)] * 3, []))
 
     def test_high_rank_rows_point_at_the_table_frames(self):
-        """读到 21 名以后的行 → 直接用它们那些帧（不用再 OCR 找横幅）。"""
-        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(40)]
+        """读到 21 名以后的行 → 用它们那些帧，并额外补片尾帧覆盖表头页（#65）。"""
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(100)]
         rows = [{"本周": "150", "_帧": "0.30"}]
         picked = cr._table_frames(frames, rows)
         self.assertTrue(picked)
-        self.assertTrue(all(0.25 <= float(item[0]) <= 0.35 for item in picked))
+        self.assertTrue(any(0.25 <= float(item[0]) <= 0.35 for item in picked))
+        self.assertTrue(any(float(item[0]) >= 0.55 for item in picked),
+                        "整页表第一页（1～20 名）要靠片尾补帧覆盖")
 
     def test_falls_back_to_the_tail_frames(self):
         frames = [(index / 100.0, b"\xff\xd8fake") for index in range(40)]
@@ -805,11 +807,21 @@ class BackfillTest(unittest.TestCase):
                         "补读的提示词要专门问 TOPIC / PICKUP 卡片")
 
     def test_colliding_ranks_are_flagged_not_overwritten(self):
+        # 同一类别里撞号才告警（主榜 vs 主榜）
         rows = [{"曲名": "0と1が確定する私の可能性", "本周": "18", "id": "sm1"},
-                {"曲名": "きるきるにしてあげる", "本周": "18", "角标": "TOPIC", "id": "sm2"}]
+                {"曲名": "ぐりぐりにしてあげる", "本周": "18", "id": "sm2"}]
         cr._warn_rank_collisions(rows)
         self.assertIn("撞号", rows[0]["备注"])
         self.assertIn("撞号", rows[1]["备注"])
+
+    def test_topic_and_main_rank_collision_is_normal(self):
+        """用户 2026-12-03（#65）：TOPIC / PICKUP 本来就从低名次里挑，与主榜同号不告警。"""
+        rows = [{"曲名": "かさなる花びら", "本周": "51", "角标": "PICKUP", "id": "sm1"},
+                {"曲名": "UTAU男性音声ライブラリ作ってみた", "本周": "51",
+                 "角标": "TOPIC", "id": "sm2"}]
+        cr._warn_rank_collisions(rows)
+        self.assertNotIn("备注", rows[0])
+        self.assertNotIn("备注", rows[1])
 
     def test_nothing_missing_means_no_extra_requests(self):
         reply = json.dumps({"rows": [{"本周": 1, "曲名": "汽車の窓が映す恋", "得点": 100,
@@ -1188,7 +1200,8 @@ class TableSanitizeTest(unittest.TestCase):
         row = {"得点": "1", "评论权重": "0.9", "再生权重": "1.00", "收藏权重": "20",
                "点赞权重": "20"}
         cr._strip_weights(row)
-        self.assertEqual({"得点": "1", "评论权重": "0.9"}, row)
+        # 评论权重统一成站上的两位小数写法（用户 2026-12-03 的 #65：0.9 → 0.90）
+        self.assertEqual({"得点": "1", "评论权重": "0.90"}, row)
 
     def test_table_banner_accepts_any_top_number(self):
         # #63 的横幅读成 `TOP10`，站上还有 215 / 248 名（横幅可能是 `TOP300`）

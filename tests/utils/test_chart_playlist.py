@@ -340,6 +340,142 @@ class AlignTest(unittest.TestCase):
         self.assertEqual(["sm1"], [entry["video_id"] for entry in cp.topic_candidates(items)])
 
 
+class Assign65Test(unittest.TestCase):
+    """#65（2026-12-03）复盘：播放列表对齐不能串段、也不能被读花的标题带偏。
+
+    站上真值（《周刊UTAU排行榜65》）：主榜第 6 名 `Pane dhiria`(sm9510167) 是
+    2811/1356/37/71，番外第 6 名 `重音テト`(sm9560744) 才是 1771/1144/50/29；
+    主榜第 9 名 `ラビリンス`(sm9486708) 与番外第 9 名 `UTAU事件簿…`(sm9497269) 同理。
+    自动结果里主榜 6/9 拿到了番外 6/9 的数字，番外 2/3/4 位整体错一位、番外 4 被清空。
+    """
+
+    def test_main_rank_does_not_take_the_extra_row(self):
+        """主榜按名次直配的候选池里不许有番外卡片（#65 主榜 6 / 9 名的数字就是这么串的）。"""
+        items = [item("sm9510167", "Pane dhiria", cp.MAIN, 6),
+                 item("sm9486708", "ラビリンス", cp.MAIN, 9),
+                 item("sm9560744", "重音テト", cp.EXTRA, 6),
+                 item("sm9497269", 'UTAU事件簿-All Starts are the "M"-', cp.EXTRA, 9)]
+        rows = [
+            # 番外第 6 名那张卡：名次也是 6，标题被读成「MMD☆ふともも選手権…」这种长串
+            {"本周": "6", "曲名": "【MMD☆ふともも選手権】重音テト【修正版】",
+             "小节": "番外", "得点": "1771", "再生": "1144", "评论": "50", "收藏": "29"},
+            {"本周": "9", "曲名": '【第4回MMD杯予選】UTAU事件簿-All Starts are the "M"-',
+             "小节": "番外", "得点": "1646", "再生": "779", "评论": "8", "收藏": "43"},
+        ]
+        plan = cp.assign(items, rows)
+        self.assertNotIn(0, plan, "主榜第 6 名不能拿走番外第 6 名的卡")
+        self.assertNotIn(1, plan, "主榜第 9 名不能拿走番外第 9 名的卡")
+        self.assertEqual([rows[0]], plan[2])
+        self.assertEqual([rows[1]], plan[3])
+
+        merged, _stat = cp.align(rows, items, 20)
+        by_id = {row["id"]: row for row in merged}
+        self.assertNotIn("得点", by_id["sm9510167"], "主榜第 6 名读不到数字就留空，不能拿番外的")
+        self.assertNotIn("得点", by_id["sm9486708"])
+        self.assertEqual("1771", by_id["sm9560744"]["得点"])
+        self.assertEqual("1144", by_id["sm9560744"]["再生"])
+        self.assertEqual("1646", by_id["sm9497269"]["得点"])
+        self.assertEqual("番外", by_id["sm9560744"]["小节"])
+        self.assertEqual("6", by_id["sm9560744"]["本周"])
+
+    def test_a_row_whose_title_does_not_match_is_blocked_not_adopted(self):
+        """以前标题对不上只 log 一句还照用；现在记 stat['blocked'] 后留空。"""
+        items = [item("sm9510167", "Pane dhiria", cp.MAIN, 6)]
+        rows = [{"本周": "6", "曲名": "まったく別の曲", "得点": "1771"}]
+        merged, stat = cp.align(rows, items, 20)
+        self.assertEqual(1, len(stat["blocked"]))
+        self.assertEqual("まったく別の曲", stat["blocked"][0]["row"])
+        self.assertEqual("Pane dhiria", merged[0]["曲名"])
+        self.assertNotIn("得点", merged[0])
+        self.assertEqual(["まったく別の曲"], stat["dropped"])
+
+    def test_extra_ranks_are_paired_by_rank_not_by_the_ocr_title(self):
+        """番外 2/3/4 位：OCR 曲名被写成邻卡名字时，段内名次优先仍要配回自己的数字。"""
+        items = [item("sm9539157", "Kosmos,Cosmos モモ・テト・デフォ子ver", cp.EXTRA, 2),
+                 item("sm9533785", "ボーカロイドたちの日常２４『道化師の面接』", cp.EXTRA, 3),
+                 item("sm9597914", "てってってー", cp.EXTRA, 4)]
+        rows = [
+            {"本周": "2", "曲名": "ボーカロイドたちの日常２４『道化師の面接』",
+             "小节": "番外", "得点": "4716", "再生": "2121"},
+            {"本周": "3", "曲名": "てってってー", "小节": "番外",
+             "得点": "3979", "再生": "1896"},
+            {"本周": "4", "曲名": "Kosmos,Cosmos モモ・テト・デフォ子ver",
+             "小节": "番外", "得点": "3312", "再生": "2480"},
+        ]
+        merged, stat = cp.align(rows, items, 20)
+        by_id = {row["id"]: row for row in merged}
+        self.assertEqual("4716", by_id["sm9539157"]["得点"])
+        self.assertEqual("3979", by_id["sm9533785"]["得点"])
+        self.assertEqual("3312", by_id["sm9597914"]["得点"])
+        self.assertEqual(["2", "3", "4"], [row["本周"] for row in merged])
+        self.assertEqual(3, len(stat["rank_matched"]), "番外 2/3/4 位应按段内名次配回")
+
+    def test_same_title_twice_is_split_by_the_rank_inside_the_section(self):
+        """`Kosmos,Cosmos` 在番外出现两次：标题一样，只能靠段内名次区分 2 位 / 11 位。"""
+        items = [item("sm9539157", "Kosmos,Cosmos", cp.EXTRA, 2),
+                 item("sm9575543", "Kosmos,Cosmos", cp.EXTRA, 11)]
+        rows = [
+            {"本周": "11", "曲名": "Kosmos,Cosmos", "小节": "番外", "得点": "1233"},
+            {"本周": "2", "曲名": "Kosmos,Cosmos", "小节": "番外", "得点": "4716"},
+        ]
+        plan = cp.assign(items, rows)
+        self.assertEqual([rows[1]], plan[0])
+        self.assertEqual([rows[0]], plan[1])
+        merged, _stat = cp.align(rows, items, 20)
+        by_id = {row["id"]: row for row in merged}
+        self.assertEqual("4716", by_id["sm9539157"]["得点"])
+        self.assertEqual("1233", by_id["sm9575543"]["得点"])
+
+    def test_the_second_card_must_come_from_the_same_section(self):
+        """第二张卡并入要段一致：番外的同名卡不能并进主榜条目，反之亦然。"""
+        main_items = [item("sm9510167", "Pane dhiria", cp.MAIN, 6)]
+        rows = [{"本周": "6", "曲名": "Pane dhiria", "得点": "2811", "再生": "1356"},
+                {"曲名": "Pane dhiria", "小节": "番外", "得点": "1771", "再生": "1144"}]
+        plan = cp.assign(main_items, rows)
+        self.assertEqual(1, len(plan[0]), "番外的同名卡不能并进主榜条目")
+
+        extra_items = [item("sm9597914", "てってってー", cp.EXTRA, 4)]
+        extra_rows = [{"本周": "4", "曲名": "てってってー", "小节": "番外",
+                       "得点": "3312", "再生": "2480"},
+                      {"本周": "4", "曲名": "てってってー", "得点": "7777"}]
+        extra_plan = cp.assign(extra_items, extra_rows)
+        self.assertEqual(1, len(extra_plan[0]), "主榜的同名卡也不能并进番外条目")
+
+    def test_a_garbled_main_card_does_not_steal_the_extra_row(self):
+        """反向事故：主榜 9 名的标题读花时，也不能把番外 9 名的卡按名次抢过来。"""
+        items = [item("sm9486708", "ラビリンス", cp.MAIN, 9),
+                 item("sm9497269", 'UTAU事件簿-All Starts are the "M"-', cp.EXTRA, 9)]
+        rows = [
+            {"本周": "9", "曲名": '【第4回MMD杯予選】UTAU事件簿-All Starts are the "M"-',
+             "小节": "番外", "得点": "1646"},
+            {"本周": "9", "曲名": "まったく別の曲", "得点": "2199"},
+        ]
+        plan = cp.assign(items, rows)
+        self.assertNotIn(0, plan)
+        self.assertEqual([rows[0]], plan[1])
+        merged, stat = cp.align(rows, items, 20)
+        by_title = {row["曲名"]: row for row in merged}
+        self.assertNotIn("得点", by_title["ラビリンス"])
+        self.assertEqual("1646", by_title['UTAU事件簿-All Starts are the "M"-']["得点"])
+        self.assertEqual(1, len(stat["blocked"]))
+
+    def test_a_row_with_another_sections_badge_is_not_matched_by_rank(self):
+        """候选池还要排除带别段角标（TOPIC / PICKUP / …）的行。"""
+        items = [item("sm-main-3", "右肩の蝶", cp.MAIN, 3)]
+        rows = [{"本周": "3", "曲名": "まったく別の曲", "角标": "TOPIC", "得点": "111"}]
+        self.assertEqual({}, cp.assign(items, rows))
+
+    def test_align_stat_has_the_new_keys(self):
+        """stat 只增键（blocked / rank_matched），不影响已有调用方。"""
+        rows, stat = cp.align([], [item("sm1", "冠军曲", cp.MAIN, 1)], 20)
+        self.assertEqual(1, len(rows))
+        self.assertEqual([], list(stat["blocked"]))
+        self.assertEqual([], list(stat["rank_matched"]))
+        for name in ("dropped", "missing", "kept_topic", "merged", "unread_topics",
+                     "badges_cleared", "tail_badges"):
+            self.assertIn(name, stat)
+
+
 class CandidateTitleTest(unittest.TestCase):
     """用户 2026-11-17：`【新音源】憑歌ルク【中二病賛歌】【UTAU】` 的曲名是「中二病賛歌」。"""
 

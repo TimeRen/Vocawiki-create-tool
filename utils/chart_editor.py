@@ -124,6 +124,14 @@ class ChartRow:
         """
         params: Dict[str, str] = {name: value for name, value in self.other.items()
                                   if name not in ("走势", "raw_title", "标签", "备注")}
+        # 用户 2026-12-03（#65）：`|评论权重` 在站上一律两位小数（0.9 → 0.90），
+        # 而且不能把 `×0.94` 这种卡片乘号原样写进条目。
+        if "评论权重" in params:
+            weight = chart_recognize.clean_weight(params.get("评论权重"), "评论权重")
+            if weight:
+                params["评论权重"] = weight
+            else:
+                params.pop("评论权重", None)
         # 站上有对应条目时，曲名直接用**条目译名**、不再写 `|条目`
         # （用户 2026-11-17：Synzi 要求「本来就应该改条目译名的，也没想着要放视频原名」）。
         title = self.title
@@ -512,7 +520,7 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
             recognized = chart_recognize.skeleton_rows(
                 work.playlist or [], int(cfg.main_limit or 0))
         phase = mark("识别", phase)
-        chart_recognize.derive_weights(recognized)
+        chart_recognize.apply_weights(recognized, str(work.rule or ""))
         work.rows = [ChartRow.from_recognized(row) for row in recognized]
         report_missing(work.rows)
     else:
@@ -729,6 +737,10 @@ def remember_user_names(work: ChartWork) -> None:
         raw = str(row.raw_vocalist or "").strip()
         final = str(row.vocalist or "").strip()
         if raw and final and raw != final and not NAME_SEPARATOR_RE.search(raw):
+            # 用户 2026-12-03（#65）：`UTAU` / `MMD` 这类通用 tag 不是歌姬，以前手填一次
+            # 就被记成 `UTAU → 某歌姬`，下一期所有 【UTAU】 视频都会带上这个错名字。
+            if chart_nico.is_generic_vocalist_key(raw):
+                continue
             if user_dict.remember_vocalist(raw, final):
                 vocalists += 1
     if titles or vocalists:

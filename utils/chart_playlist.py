@@ -1,4 +1,4 @@
-﻿"""官方播放列表页（`blog-entry-N.html`）→ 这一期到底有哪些行、编号是多少。
+"""官方播放列表页（`blog-entry-N.html`）→ 这一期到底有哪些行、编号是多少。
 
 用户 2026-11-16 的两轮反馈把口径定死了：
 
@@ -109,9 +109,18 @@ def label_of(text: str) -> Dict[str, object]:
 
 def _new_item(video_id: str, title: str) -> dict:
     raw = title[len(ANCHOR_TITLE_PREFIX):] if title.startswith(ANCHOR_TITLE_PREFIX) else title
-    return {"video_id": video_id, "raw_title": raw,
-            "title": clean_song_title(raw) or raw,
-            "vocalist": vocalists_from_title(raw),
+    cleaned = clean_song_title(raw) or raw
+    vocalist = vocalists_from_title(raw)
+    if vocalist:
+        # 用户 2026-12-03（#65）：歌姬表里混进过 `UTAU → 某歌姬` 这种历史手填映射，
+        # 会让列表里所有 【UTAU】 视频都带错名字。用视频标题本身再过一道证据过滤。
+        from utils import chart_nico
+
+        filter_vocalists = getattr(chart_nico, "filter_vocalists", None)
+        if filter_vocalists is not None:
+            vocalist = filter_vocalists(vocalist, title=raw) or vocalist
+    return {"video_id": video_id, "raw_title": raw, "title": cleaned,
+            "vocalist": vocalist,
             "section": MAIN, "rank": None, "badge": "", "candidate": ""}
 
 
@@ -463,47 +472,270 @@ def _is_main_item(item: dict) -> bool:
     return rank_number(item.get("rank")) is not None
 
 
-def assign(items: Sequence[dict], rows: Sequence[dict]) -> Dict[int, List[dict]]:
+def _title_key(value: object) -> str:
+    """条目 / 一行的曲名 → 比对用的归一化键（空字符串表示没有标题）。"""
+    return title_match_key(core_title(str(value or "")))
+
+
+def _identity_key(value: object) -> str:
+    """比对「是不是同一首」用的严格键：只去 `【…】`，**保留**版式词。
+
+    用户 2026-12-03（#65）：清洗后的曲名会把版式词也剥掉，`鳥の詩 じゃがりこＰアレンジVer`
+    与 `鳥の詩【UTAUカバー】` 都变成 `鳥の詩`，于是一个 TOPIC 条目把另一首的卡认领走了
+    （第 179 名的数字被换成第 45 名的）。严格键保留版式词，用来给撞名的两首再分一次。
+    """
+    text = re.sub(r"【[^】]{0,80}】", " ", str(value or ""))
+    return title_match_key(text)
+
+
+def _title_pair(item: dict, row: dict) -> float:
+    """条目 ↔ 一行的**标题**相似度（不含名次），用来核对这张卡是不是这条曲子。
+
+    先看清洗后的曲名；如果两边清洗后**完全一样**（常见于版式词被剥成同一个短名），
+    再用保留版式词的严格键分一次 —— 严格键都像才算同一首。
+    """
+    key = _title_key(item.get("title") or item.get("raw_title") or "")
+    other = _title_key(row.get("曲名") or "")
+    base = _score_of(key, other)
+    if base < 1.0:
+        return base
+    strict_key = _identity_key(item.get("raw_title") or item.get("title") or "")
+    strict_other = _identity_key(row.get("raw_title") or row.get("曲名") or "")
+    if not strict_key or not strict_other:
+        return base
+    return _score_of(strict_key, strict_other)
+
+
+def _title_agrees(item: dict, row: dict) -> bool:
+    """标题对得上吗（有一边没写标题就不拦，留给名次 / 位置判断）。"""
+    if not str(row.get("曲名") or "").strip():
+        return True
+    if not str(item.get("title") or item.get("raw_title") or "").strip():
+        return True
+    return _title_pair(item, row) >= MATCH_MIN
+
+
+def _row_section(row: dict) -> str:
+    """这一行的 `小节`（空字符串＝主榜）。"""
+    return str(row.get("小节") or "").strip()
+
+
+def _row_is_main_section(row: dict) -> bool:
+    """这一行是主榜的行吗：`小节` 空或写「主榜」才算（番外等一律不算）。"""
+    return _row_section(row) in ("", "主榜")
+
+
+# 角标里带这些名字的行是别的段的卡；主榜按名次直配时不能拿（#65 主榜第 6 / 9 名
+# 拿走番外第 6 / 9 名的数字，就是候选池里混进了番外卡片又没核对标题）。
+FOREIGN_BADGES = (TOPIC, PICKUP, HISTORY, OP, ED)
+
+
+def _row_foreign_badge(row: dict) -> bool:
+    """这一行带着别的段的角标（TOPIC / PICKUP / HISTORY / OP / ED）吗。"""
+    return str(row.get("角标") or "").strip().upper() in FOREIGN_BADGES
+
+
+def _row_group(row: dict) -> Optional[str]:
+    """一行自己写着的段提示（`小节` / `角标`）→ `"extra"` 等；没写返回 None。"""
+    section = _row_section(row)
+    if section and section != "主榜":
+        return "extra" if section == EXTRA else section
+    badge = str(row.get("角标") or "").strip().upper()
+    if badge == PICKUP:
+        return "pickup"
+    if badge == TOPIC:
+        return "topic"
+    if badge in (HISTORY, OP, ED):
+        return "sequence"
+    return None
+
+
+def _group_key(item: dict) -> str:
+    """条目属于哪一段（主榜返回空字符串）：`"extra"` / `"pickup"` / `"topic"` / `"sequence"`。"""
+    if _is_main_item(item):
+        return ""
+    if item.get("section") == EXTRA:
+        return "extra"
+    if item.get("candidate") == TOPIC:
+        return "topic"
+    badge = str(item.get("badge") or "").strip()
+    if badge == PICKUP:
+        return "pickup"
+    if badge in (HISTORY, OP, ED):
+        return "sequence"
+    return ""
+
+
+def _main_rank_index(items: Sequence[dict]) -> Dict[int, List[int]]:
+    """主榜条目按数字名次索引 → `{名次: [条目下标, …]}`。"""
+    by_rank: Dict[int, List[int]] = {}
+    for index, item in enumerate(items or []):
+        if not _is_main_item(item):
+            continue
+        number = rank_number(item.get("rank"))
+        if number is not None:
+            by_rank.setdefault(number, []).append(index)
+    return by_rank
+
+
+def _main_title_score(items: Sequence[dict], main_by_rank: Dict[int, List[int]],
+                      row: dict) -> float:
+    """这一行与「同名的那个主榜条目」的标题相似度（没有同名条目就是 0）。"""
+    number = rank_number(row.get("本周"))
+    if number is None:
+        return 0.0
+    best = 0.0
+    for index in main_by_rank.get(number, []):
+        best = max(best, _title_pair(items[index], row))
+    return best
+
+
+def _best_main_row(item: dict, pool: Sequence[dict]) -> Optional[dict]:
+    """主榜直配的候选里挑最像的一张卡（标题核对不过的候选不要）。"""
+    scored = [row for row in pool or [] if _title_agrees(item, row)]
+    if not scored:
+        return None
+    return max(scored, key=lambda row: _pair_score(item, row))
+
+
+def _preclaim(items: Sequence[dict], rows: Sequence[dict], result: Dict[int, List[dict]],
+              taken: set) -> None:
+    """非主榜条目先按标题「预认领」自己的卡（#65 复盘）。
+
+    用户 2026-12-03 的 #65：主榜第 6 名（Pane dhiria）拿到了番外第 6 名（重音テト）的
+    1771 / 1144 / 50 / 29，第 9 名同样串到番外第 9 名 —— 第一步「主榜按名次直配」的候选
+    池里混着番外的卡，标题对不上也只记一条 DEBUG 就采用了。这里在直配**之前**先把
+    「标题明确属于番外 / PICKUP / TOPIC / HISTORY / OP / ED 条目」的行一对一认领掉，
+    认领过的行主榜再也拿不到。
+
+    约束（宁可不认领，也不认错）：
+    * 标题相似度必须 ≥ `MATCH_MIN`；
+    * 行自己写了 `小节` / `角标` 时，只能配给同一段的条目；
+    * 条目与行都有数字名次且不一致时不认领（留给第 2 步的「段内名次优先」，
+      #65 番外 2 / 3 / 4 位整体错一位就是这么救回来的）；
+    * 行没写段提示、而它的名次撞上主榜条目、主榜标题又更贴近时，不认领（那是主榜的卡）。
+    """
+    groups = _section_groups(items)
+    group_of: Dict[int, str] = {}
+    for key, members in groups.items():
+        for index in members:
+            group_of[index] = key
+    if not group_of or not rows:
+        return
+    main_by_rank = _main_rank_index(items)
+    members = [index for index in range(len(items)) if index in group_of]
+    weights: List[List[float]] = []
+    for index in members:
+        item = items[index]
+        group = group_of[index]
+        key = _title_key(item.get("title") or item.get("raw_title") or "")
+        line: List[float] = []
+        for row in rows:
+            weight = 0.0
+            if not key or id(row) in taken:
+                line.append(0.0)
+                continue
+            title = _title_pair(item, row)
+            if title < MATCH_MIN:
+                line.append(0.0)
+                continue
+            hint = _row_group(row)
+            if hint is not None and hint != group:
+                line.append(0.0)               # 行自己写着是别的段，别越段认领
+                continue
+            want = rank_number(item.get("rank"))
+            got = rank_number(row.get("本周"))
+            if want is not None and got is not None and want != got:
+                line.append(0.0)               # 名次矛盾：留给第 2 步按段内名次配
+                continue
+            if hint is None and got is not None and \
+                    _main_title_score(items, main_by_rank, row) >= title:
+                line.append(0.0)               # 名次撞主榜、主榜标题更贴近：那是主榜的卡
+                continue
+            line.append(0.7 * title + 0.3 * _rank_agreement(item, row))
+        weights.append(line)
+    if not weights or not weights[0]:
+        return
+    for row_index, col_index in _max_weight_matching(weights):
+        if weights[row_index][col_index] <= 0:
+            continue
+        row = rows[col_index]
+        if id(row) in taken:
+            continue
+        result[members[row_index]] = [row]
+        taken.add(id(row))
+
+
+def assign(items: Sequence[dict], rows: Sequence[dict],
+           stat: Optional[dict] = None) -> Dict[int, List[dict]]:
     """播放列表条目 → 匹配上的行（下标 → 行列表）。
 
-    两段策略（用户 2026-12-02）：
+    三段策略（用户 2026-12-02 / 2026-12-03 的 #65 复盘）：
 
-    1. **主榜按名次直配**：名次是卡片上最大的那个号码，比标题可靠得多；标题只用来核对。
-       一张卡读花也不会把数字挪到别的名次上（#63 的「右肩の蝶 22」这类错就是这么来的）。
-    2. **其余段（PICKUP / TOPIC / 番外 / HISTORY / OP / ED）做段内最优一对一匹配**，
-       分 = `0.7×标题 + 0.3×名次一致性`；不低于 `MATCH_MIN` 才认。同一行绝不会被两条
-       条目同时拿走（治「一组数字三行共用」）。
+    0. **预认领**：番外 / PICKUP / TOPIC / HISTORY / OP / ED 的条目先按标题认领自己的行，
+       认领掉的行主榜不再拿（治 #65 主榜 6 / 9 名拿走番外 6 / 9 名数字）；
+    1. **主榜按名次直配**：候选只要 `小节` 是主榜、`角标` 不是别段的卡，并且标题核对
+       相似度 ≥ `MATCH_MIN` 才配；核对不过就记 `stat["blocked"]` 留空（以前只记 DEBUG
+       仍采用 —— 主榜 6 / 9 名的数字就是这么串到番外的）；名次对不上时退回整页标题匹配；
+    2. **其余段（PICKUP / TOPIC / 番外 / HISTORY / OP / ED）先做段内名次优先一对一**
+       （`item.rank == row.本周`；番外段内名次 1..11 唯一 —— #65 番外 2 / 3 / 4 位整体
+       错一位就靠这一步救回来），剩下的再做段内最优标题匹配，分 = `0.7×标题 + 0.3×名次`；
+    3. **第二张卡并入**加保护：段必须一致（番外卡片不能并进主榜条目、反之亦然），
+       且名次相同或行上没有名次。
+
+    `stat` 给了就在里面追加 `blocked` / `rank_matched` 的明细（只增键，不影响返回值）；
+    返回值形状与旧版完全一致。
     """
+    playlist = list(items or [])
     ocr_rows = [row for row in rows or [] if isinstance(row, dict)]
     result: Dict[int, List[dict]] = {}
     taken: set = set()
 
-    # 1. 主榜：名次直配
+    def record(key: str, value: object) -> None:
+        if isinstance(stat, dict):
+            stat.setdefault(key, []).append(value)
+
+    # 0. 非主榜条目先按标题预认领（番外 / PICKUP / TOPIC / HISTORY / OP / ED）
+    _preclaim(playlist, ocr_rows, result, taken)
+
+    # 1. 主榜：名次直配（候选排除非主榜小节 / 别段角标的行，标题对不上不硬配）
     by_rank: Dict[int, List[dict]] = {}
     for row in ocr_rows:
         number = rank_number(row.get("本周"))
         if number is not None:
             by_rank.setdefault(number, []).append(row)
-    for index, item in enumerate(items or []):
+    blocked_rows: set = set()
+    for index, item in enumerate(playlist):
         if not _is_main_item(item):
             continue
         number = rank_number(item.get("rank"))
-        pool = [row for row in by_rank.get(number, []) if id(row) not in taken]
-        if not pool:
+        candidates = [row for row in by_rank.get(number, [])
+                      if id(row) not in taken and _row_is_main_section(row)]
+        if not candidates:
             continue
-        best = max(pool, key=lambda row: _pair_score(item, row))
-        if _score_of(title_match_key(core_title(item.get("title") or "")),
-                     title_match_key(core_title(best.get("曲名") or ""))) < MATCH_MIN:
-            logging.debug("榜单：第%s名的卡片标题与播放列表差得远（%s / %s），仍按名次采用",
-                          item.get("rank"), item.get("title"), best.get("曲名"))
-        result[index] = [best]
-        taken.add(id(best))
+        # 先只看「没有别段角标」的卡；都被画面误标了角标（#61 主榜第 2 名被贴 OP）
+        # 再放宽到带角标的卡，但标题对不上的仍然不配，交给标题兜底 / 留空。
+        picked = _best_main_row(item, [row for row in candidates
+                                       if not _row_foreign_badge(row)])
+        if picked is None:
+            picked = _best_main_row(item, candidates)
+        if picked is not None:
+            result[index] = [picked]
+            taken.add(id(picked))
+            continue
+        for row in candidates:
+            blocked_rows.add(id(row))
+            record("blocked", {"rank": number,
+                               "title": item.get("title") or item.get("raw_title") or "",
+                               "row": row.get("曲名") or ""})
 
-    # 主榜里还没配上的，退回标题匹配（卡片没读到名次的情况）
-    for index, item in enumerate(items or []):
+    # 主榜里还没配上的，退回标题匹配（卡片没读到名次 / 名次读花的情况）
+    for index, item in enumerate(playlist):
         if index in result or not _is_main_item(item):
             continue
-        pool = [row for row in ocr_rows if id(row) not in taken]
+        pool = [row for row in ocr_rows
+                if id(row) not in taken and _row_is_main_section(row)
+                and not _row_foreign_badge(row) and _title_agrees(item, row)]
         if not pool:
             continue
         scored = sorted(((_pair_score(item, row), row) for row in pool),
@@ -512,39 +744,97 @@ def assign(items: Sequence[dict], rows: Sequence[dict]) -> Dict[int, List[dict]]
             result[index] = [scored[0][1]]
             taken.add(id(scored[0][1]))
 
-    # 2. 其余段：段内最优一对一
-    for section_key, members in _section_groups(items).items():
+    # 2. 其余段：段内名次优先一对一，再段内最优标题一对一
+    for group, members in _section_groups(playlist).items():
+        todo = [index for index in members if index not in result]
         pool = [row for row in ocr_rows if id(row) not in taken]
-        if not members or not pool:
+        if not todo or not pool:
             continue
-        weights = [[_pair_score(items[index], row) for row in pool] for index in members]
+        # 2a. 段内名次优先：番外段内名次 1..11 唯一，番外 2 / 3 / 4 位整体错一位就靠它
+        ranked = [index for index in todo
+                  if rank_number(playlist[index].get("rank")) is not None]
+        if ranked:
+            rows_by_rank: Dict[int, List[dict]] = {}
+            for row in pool:
+                number = rank_number(row.get("本周"))
+                if number is None or id(row) in blocked_rows:
+                    continue
+                hint = _row_group(row)
+                if hint is not None and hint != group:
+                    continue
+                rows_by_rank.setdefault(number, []).append(row)
+            items_by_rank: Dict[int, List[int]] = {}
+            for index in ranked:
+                items_by_rank.setdefault(rank_number(playlist[index].get("rank")), []).append(index)  # type: ignore[arg-type]
+            for number in sorted(items_by_rank):
+                row_pool = [row for row in rows_by_rank.get(number, [])
+                            if id(row) not in taken]
+                item_pool = [index for index in items_by_rank[number] if index not in result]
+                if not row_pool or not item_pool:
+                    continue
+                weights = [[_pair_score(playlist[index], row) for row in row_pool]
+                           for index in item_pool]
+                for row_index, col_index in _max_weight_matching(weights):
+                    item_index = item_pool[row_index]
+                    row = row_pool[col_index]
+                    if item_index in result or id(row) in taken:
+                        continue
+                    result[item_index] = [row]
+                    taken.add(id(row))
+                    record("rank_matched",
+                           {"section": group, "rank": number,
+                            "title": playlist[item_index].get("title")
+                            or playlist[item_index].get("raw_title") or "",
+                            "row": row.get("曲名") or ""})
+        # 2b. 剩下的照旧：段内最优一对一（标题 + 名次一致性）
+        todo = [index for index in members if index not in result]
+        pool = [row for row in ocr_rows if id(row) not in taken]
+        if not todo or not pool:
+            continue
+        weights = [[_pair_score(playlist[index], row) for row in pool] for index in todo]
         for row_index, col_index in _max_weight_matching(weights):
             score = weights[row_index][col_index]
             if score < MATCH_MIN:
                 continue
-            item_index = members[row_index]
+            item_index = todo[row_index]
             row = pool[col_index]
+            if item_index in result or id(row) in taken:
+                continue
             result[item_index] = [row]
             taken.add(id(row))
 
     # 3. 同一首曲子的**第二张卡**（TOPIC / PICKUP 段那张没有号码、整页表那张有号码）
     #    要并进同一行（用户 2026-11-17 的朝食（あさ））。上面的最优一对一匹配只会挑一张，
-    #    所以这里把「标题几乎一样、而且不是另一个名次」的剩余行补进来。
+    #    所以这里把「标题几乎一样、名次相同或行上没有名次」的剩余行补进来。
+    #    用户 2026-12-03（#65）：**段也要一致** —— 番外的卡不能并进主榜条目（否则主榜
+    #    第 6 名又被番外第 6 名顶掉），主榜的卡也不能并进番外条目。
     for index, targets in result.items():
         if not targets:
             continue
-        item = items[index]
+        item = playlist[index]
         want = rank_number(item.get("rank"))
-        key = title_match_key(core_title(item.get("title") or item.get("raw_title") or ""))
+        item_extra = item.get("section") == EXTRA
+        key = _title_key(item.get("title") or item.get("raw_title") or "")
+        primary = targets[0]
+        # 用户 2026-12-03（#65）：主卡数字已经读全时还去并「第二张卡」，会把整页表的行
+        # 并进来 —— `鳥の詩` 的 TOPIC 卡（本周 179、数字 77/65/15/0）就是这样被表里
+        # 第 45 名的数字顶掉的（#65 重放里 01→02 快照可复现）。主卡齐了就不再并带数字的行。
+        primary_complete = bool(str(primary.get("得点") or "").strip()
+                                and str(primary.get("再生") or "").strip())
         for row in ocr_rows:
             if id(row) in taken:
                 continue
-            other = title_match_key(core_title(row.get("曲名") or ""))
+            if (_row_section(row) == EXTRA) != item_extra:
+                continue                       # 跨段：不是同一张榜的卡
+            other = _title_key(row.get("曲名") or "")
             if _score_of(key, other) < 0.8:
                 continue
             got = rank_number(row.get("本周"))
             if got is not None and want is not None and got != want:
                 continue                       # 另一首同名的曲子（不同名次），不能并
+            if primary_complete and any(str(row.get(name) or "").strip()
+                                        for name in ("得点", "再生")):
+                continue                       # 主卡已读全，第二张卡的数字不再覆盖它
             targets.append(row)
             taken.add(id(row))
     return result
@@ -554,17 +844,8 @@ def _section_groups(items: Sequence[dict]) -> Dict[str, List[int]]:
     """把条目按段分组（只有非主榜的段）：`{"pickup": [...], "topic": [...], …}`。"""
     groups: Dict[str, List[int]] = {}
     for index, item in enumerate(items or []):
-        if _is_main_item(item):
-            continue
-        if item.get("section") == EXTRA:
-            key = "extra"
-        elif item.get("candidate") == TOPIC:
-            key = "topic"
-        elif str(item.get("badge") or "").strip() == PICKUP:
-            key = "pickup"
-        elif str(item.get("badge") or "").strip() in (HISTORY, OP, ED):
-            key = "sequence"
-        else:
+        key = _group_key(item)
+        if not key:
             continue
         groups.setdefault(key, []).append(index)
     return groups
@@ -583,7 +864,9 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
     """
     ocr_rows = [row for row in rows or [] if isinstance(row, dict)]
     stat: Dict[str, object] = {"dropped": [], "missing": [], "kept_topic": [], "merged": 0,
-                               "unread_topics": [], "badges_cleared": 0, "tail_badges": []}
+                               "unread_topics": [], "badges_cleared": 0, "tail_badges": [],
+                               # 2026-12-03（#65 复盘）：主榜名次直配被标题否决的行、段内名次配回的行
+                               "blocked": [], "rank_matched": []}
     used: set = set()
     merged_rows: List[dict] = []
     history_seen = 0
@@ -593,7 +876,17 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
         logging.info("榜单：播放列表尾部有%d条没有标注的曲子，按顺序补成%s（画面读不到"
                      "OPENING/ENDING NUMBER时才这么做）", len(tail_badges),
                      "/".join(str(name) for name in stat["tail_badges"]))
-    plan = assign(items or [], ocr_rows)
+    plan = assign(items or [], ocr_rows, stat)
+    if stat["blocked"]:
+        logging.info("榜单：主榜按名次直配有%d张卡的标题与播放列表对不上，已跳过（不硬配）：%s",
+                     len(stat["blocked"]),  # type: ignore[arg-type]
+                     "、".join("%s↔%s" % (str(entry.get("title") or "?"),
+                                          str(entry.get("row") or "?"))
+                              for entry in stat["blocked"]  # type: ignore[union-attr]
+                              if isinstance(entry, dict)))
+    if stat["rank_matched"]:
+        logging.info("榜单：%d行按段内名次配回（番外等段内名次唯一，标题读花也能对上）",
+                     len(stat["rank_matched"]))  # type: ignore[arg-type]
     for index, item in enumerate(items or []):
         if not wanted(item, limit):
             continue

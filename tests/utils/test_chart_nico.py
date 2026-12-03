@@ -419,6 +419,12 @@ class CoverTest(unittest.TestCase):
         self.assertTrue(cn.looks_like_cover({"title": "【UTAU】右肩の蝶 歌わせてみた【井上 サユリ】"}))
         self.assertFalse(cn.looks_like_cover({"title": "【嘘音ズニ】　You　【UTAU】"}))
 
+    def test_self_cover_is_not_marked_as_cover(self):
+        """用户 2026-12-03（#65）：`Pillow Talk` 稿件写着【セルフカバー】，站上不标翻唱。"""
+        self.assertFalse(cn.looks_like_cover(
+            {"title": "【穂歌ソラ＋巡音ルカ】 Pillow Talk 【セルフカバー】",
+             "tags": ["セルフカバー", "UTAU名カバー曲リンク"]}))
+
     def test_cover_words_from_chart_64(self):
         """用户 2026-12-03 的 #64：MMD・踊ってみた・童謡・替え歌 也算翻唱。"""
         for title in ("【MMD】和音マコで炉心融解",
@@ -450,6 +456,37 @@ class CoverTest(unittest.TestCase):
         with mock.patch.object(cn, "thumbinfo", return_value=info):
             typed = cn.fill_row({"id": "sm8673630", "曲名": "La voix", "翻唱": "0"})
         self.assertEqual("0", typed["翻唱"])      # 用户填过的不动
+
+    def test_original_marker_beats_weak_description_hints(self):
+        """用户 2026-12-03 的 #65：`【オリジナル曲】` 不能被简介 / 弱线索带成翻唱。"""
+        self.assertFalse(cn.looks_like_cover(
+            {"title": "Pillow Talk",
+             "tags": ["UTAU", "穂歌ソラ", "巡音ルカ", "オリジナル曲"],
+             "description": "既存曲をアレンジしました。本家様よりお借りしました"}))
+        # 明确翻唱词仍然优先：同时写着 オリジナル 也算翻唱
+        self.assertTrue(cn.looks_like_cover(
+            {"title": "【オリジナル曲】歌ってみた", "tags": ["UTAU"]}))
+        self.assertTrue(cn.looks_like_cover(
+            {"title": "【オリジナル】炉心融解（カバー）", "tags": ["UTAU"]}))
+
+    def test_layout_cover_titles_from_chart_65(self):
+        """`【MMD】…を踊ってみた` / `…を歌ってみた` 是翻唱；MikuMikuDance 也算 MMD。"""
+        self.assertTrue(cn.looks_like_cover({"title": "【MMD】重音テトで炉心融解を踊ってみた"}))
+        self.assertTrue(cn.looks_like_cover({"title": "炉心融解を歌ってみた"}))
+        self.assertTrue(cn.looks_like_cover(
+            {"title": "【UTAU】穂歌ソラでGO MY WAY!!【MikuMikuDance】",
+             "tags": ["UTAU", "MikuMikuDance", "穂歌ソラ"]}))
+        self.assertFalse(cn.looks_like_cover(
+            {"title": "Pillow Talk", "tags": ["UTAU", "オリジナル曲"]}))
+
+    def test_cover_from_titles_uses_raw_title_marks(self):
+        """取不到元数据的删稿行：`raw_title` 里的 MMD / 踊ってみた / 歌ってみた 可判翻唱。"""
+        self.assertTrue(cn._cover_from_titles({"raw_title": "【MMD】重音テトで炉心融解"}))
+        self.assertTrue(cn._cover_from_titles(
+            {"raw_title": "【UTAU】穂歌ソラでGO MY WAY!!【MikuMikuDance】"}))
+        self.assertTrue(cn._cover_from_titles({"raw_title": "炉心融解を歌ってみた"}))
+        self.assertFalse(cn._cover_from_titles(
+            {"raw_title": "【重音テト】世界の終わり【オリジナル曲】"}))
 
 
 class SearchWindowTest(unittest.TestCase):
@@ -711,6 +748,68 @@ class CleanTitleTest(unittest.TestCase):
         for title in ("GO MY WAY", "a day in the loop.", "オーバーザドリーム", "マクロスじゃなくてテトロス"):
             self.assertEqual(title, cn.clean_song_title(title))
 
+    def test_titles_from_chart_65(self):
+        """用户 2026-12-03 的 #65 复盘：尾部版式词 / 组合括号 / feat. / アレンジVer。"""
+        # 歌姬表命中 `AでX`（`穂歌ソラ → 穂歌Sora` 由 EXTRA_VOCALIST_ALIASES 兜底）
+        self.assertEqual("GO MY WAY!!",
+                         cn.clean_song_title("【UTAU】穂歌ソラでGO MY WAY!!【MikuMikuDance】"))
+        self.assertEqual("GO MY WAY!!", cn.clean_song_title("穂歌ソラでGO MY WAY!!"))
+        # `feat. 歌手` 是版式附注，不是曲名的一部分
+        self.assertEqual("Bad Apple!!", cn.clean_song_title("Bad Apple!! feat. nomico"))
+        # 纯日文曲名保持日文（站上的「深层」是条目层译名，不在清洗层做）
+        self.assertEqual("深層", cn.clean_song_title("深層"))
+        # `（UTAU／歌姬／オリジナル）` 组合括号整段剥
+        self.assertEqual("携帯写真",
+                         cn.clean_song_title("携帯写真（UTAU／卯想月レノ／オリジナル）"))
+        # `full.ver` / `MMD版 short PV` 尾巴
+        self.assertEqual("Magnet", cn.clean_song_title("Magnet full.ver『光音アリスx光音ツヒ 』"))
+        self.assertEqual("duet～カサネテ～",
+                         cn.clean_song_title("duet～カサネテ～ MMD版 short PV"))
+        # `PV` 尾巴剥掉后，下一轮 `オリジナル曲「Alive」` 才切得出曲名
+        self.assertEqual("Alive",
+                         cn.clean_song_title("重音テト×初音ミク　オリジナル曲「Alive」PV"))
+        # `…アレンジVer`
+        self.assertEqual("鳥の詩", cn.clean_song_title("鳥の詩 じゃがりこＰアレンジVer"))
+        # `歌わせてみた` / `歌ってみた` 尾巴
+        self.assertEqual("カンタレラ",
+                         cn.clean_song_title("【ＵＴＡＵ新音源配布】カンタレラ　歌わせてみた【京音ロン】"))
+        self.assertEqual("炉心融解", cn.clean_song_title("炉心融解 歌ってみた"))
+        # 结尾是「歌わせてみた」但整句就是曲名（中间没有空格）→ 不能切（#65 真实行）
+        self.assertEqual("月読アイと月読ショウタに歌を歌わせてみた",
+                         cn.clean_song_title(
+                             "【VOICEROID】月読アイと月読ショウタに歌を歌わせてみた【UTAU】"))
+
+    def test_chart_65_layout_words_are_idempotent(self):
+        """新加的尾部版式词也要保持 `c(c(x)) == c(x)`（用户 2026-12-03 的 #65）。"""
+        titles = [
+            "【UTAU】穂歌ソラでGO MY WAY!!【MikuMikuDance】",
+            "Bad Apple!! feat. nomico",
+            "携帯写真（UTAU／卯想月レノ／オリジナル）",
+            "Magnet full.ver『光音アリスx光音ツヒ 』",
+            "duet～カサネテ～ MMD版 short PV",
+            "重音テト×初音ミク　オリジナル曲「Alive」PV",
+            "鳥の詩 じゃがりこＰアレンジVer",
+            "【ＵＴＡＵ新音源配布】カンタレラ　歌わせてみた【京音ロン】",
+            # #64 的回归：这些不能被新规则越洗越短
+            "LEVEL5-Judgelight-",
+            "Double-Action SWORD-FORM",
+            "【トークロイド】ボーカロイドたちの日常２４『道化師の面接』",
+            "【紙芝居】スペースたこルカ伝説　宇宙編「たことの遭遇」",
+        ]
+        for title in titles:
+            once = cn.clean_song_title(title)
+            self.assertTrue(once, title)
+            self.assertEqual(once, cn.clean_song_title(once), title)
+
+    def test_combined_bracket_needs_a_slash_and_a_layout_word(self):
+        """`（UTAU／歌姬／オリジナル）` 才整段剥；普通括注不能动（#65）。"""
+        self.assertEqual("少年期（ドラえもんのやつ）",
+                         cn.clean_song_title("少年期（ドラえもんのやつ）"))
+        # 有 `/` 但既没有版式词、也没有已知歌姬 → 不动
+        self.assertEqual("曲名（あ／い）", cn.clean_song_title("曲名（あ／い）"))
+        # 有已知歌姬名 + `/` → 是版式说明，剥掉
+        self.assertEqual("曲名", cn.clean_song_title("曲名（初音ミク／巡音ルカ）"))
+
 
 class VocalistNameTest(unittest.TestCase):
     def test_chart_names_use_the_site_spelling(self):
@@ -740,6 +839,101 @@ class VocalistNameTest(unittest.TestCase):
     def test_name_after_a_slash(self):
         """`「 １ 」/春歌ナナ`：歌姬写在斜杠后面（用户 2026-11-19 的 #61 第 5 名）。"""
         self.assertEqual("春歌Nana", cn.vocalists_from_title("「 １ 」/春歌ナナ"))
+
+    def test_extra_vocalist_aliases_from_chart_65(self):
+        """用户 2026-12-03 的 #65：站上惯用写法用 EXTRA_VOCALIST_ALIASES 兜底。"""
+        self.assertEqual("Defo姐妹", cn.normalize_vocalists("デフォ姉妹"))
+        self.assertEqual("蟹音ばん。", cn.normalize_vocalists("蜜音ばん。"))
+        self.assertEqual("蟹音ぱん。", cn.normalize_vocalists("響音ぱん。"))
+        self.assertEqual("波音律", cn.normalize_vocalists("波音リツ"))
+        self.assertEqual("穂歌Sora", cn.normalize_vocalists("穂歌ソラ"))
+        # 进 `vocalist_lookup()` 后 `穂歌ソラでGO MY WAY!!` 才能按 `AでX` 切曲名
+        self.assertEqual("穂歌Sora", cn.vocalist_lookup().get("穂歌ソラ"))
+
+    def test_name_annotations_are_stripped(self):
+        """#65：`Kiddo（音声切り出し）` / `巡音ルカ(VOCALOID)` 的括注要剥掉。"""
+        self.assertEqual("Kiddo", cn.normalize_vocalists("Kiddo（音声切り出し）"))
+        self.assertEqual("巡音流歌", cn.normalize_vocalists("巡音ルカ(VOCALOID)"))
+        self.assertEqual("重音Teto、巡音流歌",
+                         cn.normalize_vocalists("重音テト、巡音ルカ(VOCALOID)"))
+
+    def test_duplicate_names_are_collapsed(self):
+        """#65：同一个人重复出现、或者日文名 / 中文名混写，归一后只留一次。"""
+        self.assertEqual("波音律", cn.normalize_vocalists("波音リツ、波音律"))
+        self.assertEqual("重音Teto", cn.normalize_vocalists("重音テト、重音テト"))
+        self.assertEqual("重音Teto、巡音流歌",
+                         cn.normalize_vocalists("重音テト、巡音ルカ、重音Teto"))
+        self.assertEqual("重音Teto", cn.normalize_vocalists("重音テト、重音Teto"))
+
+    def test_generic_user_dict_keys_are_ignored(self):
+        """#65 根因：`user_names.yaml` 里历史手填的 `UTAU: シオンクレバー` 不能当歌姬表用。"""
+        fake = {"vocalists": {"UTAU": "シオンクレバー", "MMD": "ダミー",
+                              "トークロイド": "ダミー", "重音テト": "重音Teto"},
+                "titles": {}}
+        try:
+            with mock.patch.object(cn.user_dict, "load", return_value=fake):
+                cn.reset_vocalist_cache()
+                table = cn.vocalist_lookup()
+                self.assertNotIn("utau", table)
+                self.assertNotIn("mmd", table)
+                self.assertNotIn("トークロイド", table)
+                self.assertTrue(cn.is_generic_vocalist_key("UTAU"))
+                self.assertTrue(cn.is_generic_vocalist_key("MMD"))
+                self.assertFalse(cn.is_generic_vocalist_key("重音テト"))
+                # `【UTAU】` 不参与歌姬匹配 → 只剩表里真有的重音テト
+                self.assertEqual("重音Teto",
+                                 cn.vocalists_from_title("【UTAU】Pane dhiria【重音テト】"))
+                self.assertEqual("", cn.vocalists_from_title("【トークロイド】ボカロたちの日常"))
+        finally:
+            cn.reset_vocalist_cache()
+
+    def test_two_space_separated_producers_use_the_site_separator(self):
+        """#65：`ひいな アボカドP` → `ひいな、アボカドP`；英文名不能动。"""
+        self.assertEqual("ひいな、アボカドP", cn.clean_producer("ひいな アボカドP"))
+        self.assertEqual("Hazuki Kai", cn.clean_producer("Hazuki Kai"))
+        self.assertEqual("DJ 横山", cn.clean_producer("DJ 横山"))
+
+
+class FilterVocalistsTest(unittest.TestCase):
+    """把 AI / OCR 抄来的歌姬只保留 n 站能对上的（用户 2026-12-03 的 #65）。"""
+
+    def test_names_without_nico_evidence_are_dropped(self):
+        info = {"title": "【UTAU】Pane dhiria【重音テト】", "tags": ["UTAU", "重音テト"]}
+        self.assertEqual("重音Teto", cn.filter_vocalists("和音Mako、重音Teto", info))
+
+    def test_everything_missed_returns_the_original(self):
+        """一个都命不中时原样返回 —— 不能因为 n 站 tag 没打全就把整格清空。"""
+        info = {"title": "【UTAU】Pane dhiria【重音テト】", "tags": ["UTAU", "重音テト"]}
+        self.assertEqual("未知A、未知B", cn.filter_vocalists("未知A、未知B", info))
+
+    def test_raw_title_is_strong_evidence(self):
+        """`raw_title` 里写着 `重音テト` → 保留；没写的和音Mako丢掉。"""
+        self.assertEqual("重音Teto",
+                         cn.filter_vocalists("和音Mako、重音Teto",
+                                             title="重音テトで炉心融解"))
+
+    def test_annotations_and_separators_are_normalized(self):
+        info = {"tags": ["UTAU", "巡音ルカ", "重音テト"]}
+        self.assertEqual("巡音流歌、重音Teto",
+                         cn.filter_vocalists("巡音ルカ(VOCALOID)／重音テト", info))
+
+    def test_no_evidence_keeps_the_text(self):
+        self.assertEqual("重音テト、初音ミク", cn.filter_vocalists("重音テト、初音ミク"))
+        self.assertEqual("", cn.filter_vocalists(""))
+
+    def test_fill_row_filters_ai_copied_names(self):
+        info = {"id": "sm1", "title": "【UTAU】Pane dhiria【重音テト】",
+                "tags": ["UTAU", "重音テト"], "description": "", "uploader": "P",
+                "date_jst": None}
+        with mock.patch.object(cn, "thumbinfo", return_value=info):
+            row = cn.fill_row({"id": "sm1", "曲名": "Pane dhiria",
+                               "歌姬": "和音Mako、重音Teto"})
+        self.assertEqual("重音Teto", row["歌姬"])
+        # 一个都命不中时保留 AI 抄来的原值
+        with mock.patch.object(cn, "thumbinfo", return_value=info):
+            kept = cn.fill_row({"id": "sm1", "曲名": "Pane dhiria",
+                                "歌姬": "未知A、未知B"})
+        self.assertEqual("未知A、未知B", kept["歌姬"])
 
 
 class AmbiguousCandidateTest(unittest.TestCase):

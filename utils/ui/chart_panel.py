@@ -307,6 +307,12 @@ class ChartPanel(QtWidgets.QWidget):
                 notes.append(f"{len(cover)} 首疑似翻唱未标")
             if rankless:
                 notes.append(f"{len(rankless)} 首没有名次")
+            weights_fixed = [item for item in report.get("weights_fixed") or [] if item]
+            untranslated = [item for item in report.get("titles_untranslated") or [] if item]
+            if weights_fixed:
+                notes.append(f"{len(weights_fixed)} 行评论权重按公式纠正")
+            if untranslated:
+                notes.append(f"{len(untranslated)} 首曲名像视频标题，建议核对")
         if work is not None:
             limit = chart_editor.main_limit()
             gaps = chart_recognize.missing_ranks(

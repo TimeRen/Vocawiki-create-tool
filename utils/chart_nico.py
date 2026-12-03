@@ -630,6 +630,35 @@ TITLE_TAIL_NOISE_RES = (
     re.compile(r"\s*\((?:ry)[^)]*\)?\s*.*$", re.I),
     re.compile(r"\s*・カバー\s*$"),
 )
+# 曲名尾部的**版式词**（视频排版说明，不是曲名的一部分）。用户 2026-12-03 的 #65 一次补齐：
+#   `duet～カサネテ～ MMD版 short PV` → `duet～カサネテ～`
+#   `Magnet full.ver『…』` → `Magnet`、`Bad Apple!! feat. nomico` → `Bad Apple!!`
+#   `カンタレラ　歌わせてみた` → `カンタレラ`、`鳥の詩 じゃがりこＰアレンジVer` → `鳥の詩`
+#   `重音テト×初音ミク　オリジナル曲「Alive」PV` 的尾巴 `PV`
+# 单独一组是为了**不动** #63 / #64 那批盯着 `（一番のみ）` 的用例（见 `_strip_title_tail`）。
+TITLE_LAYOUT_NOISE_RES = (
+    # `short PV` / `full ver` 连写或空格分开都算
+    re.compile(r"\s*(?:short|full|ロング|long)[\s.]*(?:pv|ｍｖ|mv)\s*$", re.I),
+    re.compile(r"\s*(?:mmd\s*版|mmd版|mmd)\s*$", re.I),
+    re.compile(r"\s*(?:pv|ｍｖ|mv)\s*$", re.I),
+    re.compile(r"\s*full\s*\.?\s*ver\.?\s*$", re.I),
+    # `鳥の詩 じゃがりこＰアレンジVer` / `…〇〇アレンジVer`（前面最多 20 字的编曲者名）
+    re.compile(r"\s*[^\s（()）]{0,20}アレンジ\s*ver\.?\s*$", re.I),
+    # `Bad Apple!! feat. nomico`（要求前面有空格，别把 `feat` 开头的曲名切坏）
+    re.compile(r"\s+feat[.．]?\s*[^\n]+$", re.I),
+    # `カンタレラ　歌わせてみた` / `…歌ってみた`。
+    # ⚠️ 要求曲名和版式词之间**有空格**：`月読アイと月読ショウタに歌を歌わせてみた`
+    # 是站上原样的曲名（#65 的真实行），不能因为结尾是「歌わせてみた」就切掉前半句。
+    re.compile(r"\s+歌(?:って|わせて)みた\s*$"),
+)
+# 整段包在括号里的「引擎／歌姬／版权」版式说明（#65：`携帯写真（UTAU／卯想月レノ／オリジナル）`）。
+# 只有括号里**同时有 `/` 或 `／`**、并且含引擎 / 版权词或一个已知歌姬时才整段剥 ——
+# `少年期（ドラえもんのやつ）` 这种正常括注不能动。
+TRAILING_BRACKET_RE = re.compile(r"\s*[（(](?P<inside>[^（()）]{1,80})[）)]\s*$")
+# 组合括号里出现这些词就说明是版式说明（不要求歌姬表命中，快且稳）
+LAYOUT_BRACKET_WORDS = ("UTAU", "ＵＴＡＵ", "VOCALOID", "ボカロ", "オリジナル", "カバー",
+                        "新音源", "トークロイド", "歌ってみた", "歌わせてみた", "アレンジ",
+                        "MMD", "PV", "MV")
 
 
 def _unwrap_quotes(text: str) -> str:
@@ -714,15 +743,47 @@ def _unwrap_song_brackets(text: str) -> str:
 
 
 def _strip_title_tail(text: str) -> str:
-    """去掉曲名尾部的版式噪声（`（一番のみ）`、`(ry 画質修正版`、`・カバー`）。"""
+    """去掉曲名尾部的版式噪声（`（一番のみ）`、`(ry 画質修正版`、`・カバー`）。
+
+    #65 起把「版式词」（`PV` / `MMD版` / `short PV` / `full.ver` / `feat. xxx` /
+    `歌わせてみた` / `…アレンジVer`）和「（UTAU／歌姬／オリジナル）」组合括号也一起剥。
+    这些只在**尾部**生效，反复剥到不变（最多 3 轮）—— 剥完常常会露出上一层的版式词
+    （`…オリジナル曲「Alive」PV` 先掉 `PV`，下一轮才切得进 `オリジナル曲「Alive」`）。
+    """
     raw = str(text or "").strip()
     for _round in range(3):                      # 可能连着好几段噪声
         before = raw
-        for pattern in TITLE_TAIL_NOISE_RES:
+        for pattern in (*TITLE_TAIL_NOISE_RES, *TITLE_LAYOUT_NOISE_RES):
             raw = pattern.sub("", raw).strip()
+        raw = _strip_layout_bracket(raw)
         if raw == before:
             break
     return raw or str(text or "").strip()
+
+
+def _strip_layout_bracket(text: str) -> str:
+    """剥掉尾部的「（UTAU／歌姬／オリジナル）」组合括号（#65：`携帯写真（…）`→`携帯写真`）。
+
+    只认括号里**同时有 `/` 或 `／`**、并且含引擎 / 版权词（见 `LAYOUT_BRACKET_WORDS`）
+    或一个歌姬表里认得出来的名字。`少年期（ドラえもんのやつ）` 这种正常括注原样保留。
+    """
+    raw = str(text or "").strip()
+    match = TRAILING_BRACKET_RE.search(raw)
+    if not match:
+        return raw
+    inside = match.group("inside")
+    pieces = [piece.strip() for piece in re.split(r"[／/]", inside) if piece.strip()]
+    if len(pieces) < 2:
+        return raw
+    lowered = inside.casefold()
+    if not any(word.casefold() in lowered for word in LAYOUT_BRACKET_WORDS):
+        try:
+            known = vocalist_lookup()
+        except Exception:                        # noqa: BLE001 - 名字表读不出来就别剥
+            known = {}
+        if not any(title_match_key(piece) in known for piece in pieces):
+            return raw
+    return raw[:match.start()].strip() or raw
 
 
 def _bracket_artist_title(text: str) -> str:
@@ -878,11 +939,56 @@ def core_title(text: str) -> str:
 
 # ---------------------------------------------------------------- 补齐每条数据
 
+# 歌姬表之外的**兜底别名**（#65 的站上真值：`user_dict` 里不一定有，但站上就是那么写）。
+# 用户 2026-12-03 的 #65 手改清单：`デフォ姉妹` → `Defo姐妹`、`蜜音ばん。` → `蟹音ばん。`、
+# `響音ぱん。` → `蟹音ぱん。`；`穂歌ソラ` → `穂歌Sora` 还必须进表，`穂歌ソラでGO MY WAY!!`
+# 才能按「已知歌姬 + で + 曲名」切出 `GO MY WAY!!`（`_de_vocalist_title`）。
+EXTRA_VOCALIST_ALIASES: Dict[str, str] = {
+    "デフォ姉妹": "Defo姐妹",
+    "蜜音ばん。": "蟹音ばん。",
+    "響音ぱん。": "蟹音ぱん。",
+    "穂歌ソラ": "穂歌Sora",
+    # 站上惯用写法（`Category:波音律歌曲`）：name_converter 里已经有，这里只做兜底
+    "波音リツ": "波音律",
+}
+# 用户词典里可能混进「通用词 → 名字」的旧映射（历史会话里手填后被 learn 的）。
+# 这种键绝不能当歌姬名 —— 否则 `【UTAU】Pane dhiria【重音テト】` 会先命中
+# `UTAU → シオンクレバー`，整行歌姬被污染成垃圾。用户真名（`重音テト` 等）照旧进表。
+GENERIC_VOCALIST_KEYS = frozenset((
+    "utau", "vocaloid", "ボカロ", "voiceroid", "cevio", "voisona", "mmd", "pv", "op", "ed",
+    "dance", "dance×mixer", "dancexmixer", "original", "cover", "utauカバー", "utauオリジナル",
+    "utau原创", "オリジナル", "カバー", "新音源", "音源配布", "トークロイド", "歌ってみた",
+))
+
+
+def _is_generic_vocalist_key(name: str) -> bool:
+    """这个「名字」其实是引擎 / 版式 / 分类词吗？（不能当歌姬名）
+
+    用户 2026-12-03 的 #65：`user_names.yaml` 里有 `UTAU: シオンクレバー`、
+    `MMD: …` 这类历史手填，`vocalist_lookup()` 要是照单全收，`【UTAU】` 标签就会
+    被认成一个歌姬。这里把 `NON_VOCALIST_TAGS`、`GENERIC_VOCALIST_KEYS` 和
+    `_is_junk_name()` 判定的垃圾一起挡掉。
+    """
+    text = str(name or "").strip()
+    if not text:
+        return True
+    key = title_match_key(text)
+    if key in GENERIC_VOCALIST_KEYS or key in NON_VOCALIST_TAGS:
+        return True
+    return _is_junk_name(text)
+
+
+# 公开别名：`chart_editor.remember_user_names()` 用它挡掉「UTAU → 某歌姬」这种脏映射
+is_generic_vocalist_key = _is_generic_vocalist_key
+
+
 def vocalist_lookup() -> Dict[str, str]:
     """已知歌姬名 → 站上写法（`重音テト` / `重音Teto` 都指向 `重音Teto`），只建一次。
 
     名字表借 `utils/name_converter.py`（VocaDB 那边的 `vocaloid_names` + 各引擎歌姬表，
     `JAPANESE_ALIASES` 已经并进 `vocaloid_names`），能认出来的才写进 `歌姬` 参数。
+    用户手填过的（`user_dict`）优先，但其中的**通用词键**（`UTAU` / `MMD` …）要滤掉，
+    最后合并 `EXTRA_VOCALIST_ALIASES` 兜底。
     """
     global _VOCALISTS
     if _VOCALISTS is None:
@@ -895,10 +1001,22 @@ def vocalist_lookup() -> Dict[str, str]:
         sources.insert(0, user_dict.load().get("vocalists") or {})
         for source in sources:
             for key, value in source.items():
+                if _is_generic_vocalist_key(key) or _is_generic_vocalist_key(value):
+                    continue
                 table.setdefault(title_match_key(key), value)
                 table.setdefault(title_match_key(value), value)
+        for japanese, chinese in EXTRA_VOCALIST_ALIASES.items():
+            table.setdefault(title_match_key(japanese), chinese)
+            table.setdefault(title_match_key(chinese), chinese)
         _VOCALISTS = {key: value for key, value in table.items() if key}
     return _VOCALISTS
+
+
+def reset_vocalist_cache() -> None:
+    """清掉歌姬表缓存（测试里换用户词典 / 换名字表后调用）。"""
+    global _VOCALISTS, _REVERSE_VOCALISTS
+    _VOCALISTS = None
+    _REVERSE_VOCALISTS = None
 
 
 _VOCALISTS: Optional[Dict[str, str]] = None
@@ -978,12 +1096,19 @@ def normalize_vocalists(text: str) -> str:
     """把「歌姬」这一格归一成站上写法：`重音テト、初音ミク` → `重音Teto、初音未来`。
 
     顺序：用户手填过的（`user_dict`）→ `name_converter` 的表（含 `Category:UTAU角色歌曲`
-    生成的那份）→ 片假名转罗马字兜底 → 实在认不出就**原样保留**（不瞎改）。
+    生成的那份）→ `EXTRA_VOCALIST_ALIASES` 兜底 → 片假名转罗马字兜底 → 实在认不出就
+    **原样保留**（不瞎改）。
 
     用户 2026-12-01：「识别的歌姬是垃圾（`Tookuroido` / `Tenimyu`）」—— 所以现在：
     * 表里认不出的**纯假名**不再硬转罗马字（`トークロイド`、`テニミュ` 保持日文）；
     * 只有「汉字 + 假名」这种站上惯用写法才转（`呗音ウタ` → `呗音Uta`）；
     * `JUNK_VOCALIST_WORDS` 里的词直接丢掉（它们根本不是歌姬）。
+
+    用户 2026-12-03 的 #65：
+    * 每个名字先剥掉尾部括注（`巡音ルカ(VOCALOID)` → `巡音流歌`、
+      `Kiddo（音声切り出し）` → `Kiddo`）；
+    * 归一后**同一个人只留一次**（`波音リツ、波音律` → `波音律`、`重音テト、重音テト`
+      → `重音Teto`），分隔符统一成 `、`。
     """
     raw = str(text or "").strip()
     if not raw:
@@ -991,18 +1116,41 @@ def normalize_vocalists(text: str) -> str:
     from utils import name_converter
 
     found: List[str] = []
-    for piece in re.split(r"[、,，/／]+", raw):
-        name = piece.strip(" 　")
+    for name in _split_vocalist_names(raw):
         if not name or _is_junk_name(name):
             continue
-        value = (user_dict.lookup_vocalist(name)
-                 or name_converter.name_to_chinese(name)
-                 or name)
+        value = user_dict.lookup_vocalist(name) or name_converter.name_to_chinese(name)
+        if value == name:
+            value = _extra_vocalist_alias(name) or value
         if value == name:
             value = _romaji_if_mixed(name) or name
         if value and value not in found:
             found.append(value)
     return "、".join(found)
+
+
+NAME_ANNOTATION_RE = re.compile(r"\s*[（(][^（()）]{0,40}[）)]\s*$")
+VOCALIST_SEPARATOR_RE = re.compile(r"[、,，/／]+")
+
+
+def _split_vocalist_names(text: str) -> List[str]:
+    """`重音テト、巡音ルカ(VOCALOID)` → `["重音テト", "巡音ルカ"]`（剥尾部括注、去空）。"""
+    names: List[str] = []
+    for piece in VOCALIST_SEPARATOR_RE.split(str(text or "")):
+        name = NAME_ANNOTATION_RE.sub("", piece).strip(" 　")
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _extra_vocalist_alias(name: str) -> str:
+    """`EXTRA_VOCALIST_ALIASES` 里的兜底写法（`デフォ姉妹` → `Defo姐妹`）。"""
+    if not name:
+        return ""
+    for japanese, chinese in EXTRA_VOCALIST_ALIASES.items():
+        if name == japanese or title_match_key(name) == title_match_key(japanese):
+            return chinese
+    return ""
 
 
 def _romaji_if_mixed(name: str) -> str:
@@ -1027,11 +1175,15 @@ def vocalists_from_title(title: str) -> str:
     卡片上没写歌姬时用它兜底（歌姬常常只在标题的 `【】` 或 `/` 后面）。只在**歌姬表命中**
     时才认；表里没有时才退一步用「片假名转罗马字」，并且只对**第一个**括号试一次、
     跳过 `オリジナル` / `カバー` / `UTAU` 这类明显不是歌姬的标签。
+
+    用户 2026-12-03 的 #65：`【UTAU】` 这种引擎 / 版式 / 分类词括号**不参与**歌姬匹配
+    （`user_dict` 里历史手填的 `UTAU: シオンクレバー` 不能把整行歌姬带偏）。
     """
     found: List[str] = []
     known = vocalist_lookup()
     text = str(title or "")
     brackets = [match.group(1).strip() for match in BRACKET_RE.finditer(text)]
+    brackets = [inside for inside in brackets if inside and not _is_generic_vocalist_key(inside)]
     for inside in brackets:
         name = known.get(title_match_key(inside))
         if name and name not in found:
@@ -1044,14 +1196,67 @@ def vocalists_from_title(title: str) -> str:
     if found:
         return "、".join(found)
     for inside in brackets[:1]:
-        if not inside or inside.lower() in NON_VOCALIST_TAGS:
-            continue
-        if not KATAKANA_RE.search(inside):
+        if not inside or not KATAKANA_RE.search(inside):
             continue
         name = _romaji_name(inside)
         if name:
             return name
     return ""
+
+
+def filter_vocalists(text: str, info: Optional[dict] = None, title: str = "") -> str:
+    """把 AI / OCR 抄来的歌姬名过滤一遍：只留 n 站能对上的（用户 2026-12-03 的 #65）。
+
+    判断依据（强证据，按顺序）：
+
+    * `info["tags"]` 里有这个名字（`重音テト` / `重音Teto` 都算）；
+    * 名字的**日文原名 / 站上写法**出现在 `info["title"]` 或传入的 `title`（一般是
+      `raw_title`）里 —— 标题里写着 `【重音テト】` 就说明这一行确实用了它。
+
+    `Kiddo（音声切り出し）` 这种括注先剥掉再比；分隔符统一成 `、`。
+    **一个都命不中时原样返回**：宁可保留可疑数据，也不能因为 n 站 tag 不全就把整格清空
+    （`ユーザー` 只写了歌姬没打 tag 的稿件不少）。
+
+    用户 2026-12-03 的 #65 实测：`和音Mako、重音Teto` 在 `【UTAU】Pane dhiria【重音テト】`
+    这一行里 tags 只有 `重音テト` → 只留 `重音Teto`，和站上手改的结果一致。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    names = _split_vocalist_names(raw)
+    if not names:
+        return raw
+    tag_keys = {title_match_key(tag) for tag in ((info or {}).get("tags") or [])
+                if str(tag or "").strip()}
+    title_texts = []
+    if info:
+        title_texts.append(str(info.get("title") or ""))
+    title_texts.append(str(title or ""))
+    title_keys = [title_match_key(text) for text in title_texts if str(text or "").strip()]
+    if not tag_keys and not title_keys:
+        return raw                               # 没有任何强证据：别乱删
+    known = vocalist_lookup()
+    reverse = _reverse_vocalists()
+
+    def _supported(name: str) -> bool:
+        key = title_match_key(name)
+        keys = {key}
+        canonical = known.get(key) or ""
+        if canonical:
+            keys.add(title_match_key(canonical))
+        japanese = reverse.get(key) or (reverse.get(title_match_key(canonical)) if canonical else "")
+        if japanese:
+            keys.add(title_match_key(japanese))
+        keys.discard("")
+        if any(candidate in tag_keys for candidate in keys):
+            return True
+        return any(candidate in title_key for candidate in keys for title_key in title_keys)
+
+    kept = [name for name in names if _supported(name)]
+    if not kept:
+        return raw
+    # 保留下来的名字顺手归一成站上写法（`巡音ルカ` → `巡音流歌`）
+    return "、".join(normalize_vocalists(name) or name for name in kept)
 
 
 def first_vocalist(text: str) -> str:
@@ -1094,13 +1299,37 @@ def clean_producer(name: object, vocalist: object = "") -> str:
         known = {}
     if title_match_key(stripped) in known:
         return ""                                # 这一格其实是歌姬
-    return stripped
+    return _join_name_pair(stripped)
 
 
+ASCII_ONLY_RE = re.compile(r"^[\x00-\x7f]+$")
+
+
+def _join_name_pair(text: str) -> str:
+    """空格隔开的两个名字 → `、`（#65：`ひいな アボカドP` → `ひいな、アボカドP`）。
+
+    只处理「两段、都带非 ASCII 文字」的情况 —— `Hazuki Kai` / `DJ 横山` 这种
+    本来就是英文 / 罗马字写法（或者第一段是纯 ASCII 缩写）的 P主名不能动。
+    """
+    stripped = str(text or "").strip()
+    pieces = [piece for piece in stripped.split(" ") if piece]
+    if len(pieces) != 2 or not all(len(piece) >= 2 for piece in pieces):
+        return stripped
+    if any(ASCII_ONLY_RE.match(piece) for piece in pieces):
+        return stripped
+    return "、".join(pieces)
+
+
+# 明确的「这是翻唱」字样（标题 / tag 里出现就直接判翻唱，压过「原曲标记」）。
+# 用户 2026-12-03 的 #65：`カバー` / `歌ってみた` / `翻唱` / `cover` / `トレス` 这些
+# 是作者自己写明的翻唱，`オリジナル曲` 标记不能把它们压掉。
 COVER_WORDS = ("カバー", "歌ってみた", "歌ってもら", "歌わせて", "が歌う", "トレス", "翻唱",
-               "covered by", "cover",
-               # 用户 2026-12-03 的 #64：这几类也是翻唱。`mmd` 比较前会 lower。
-               "mmd", "踊ってみた", "を踊って", "踊ってもら", "童謡", "替え歌", "歌って貰")
+               "covered by", "cover", "歌って貰")
+# 版式类的翻唱线索（用户 2026-12-03 的 #64 / #65）：MMD 舞蹈、踊ってみた、童謡、替え歌。
+# 这些没有上面那批「明确翻唱词」硬，**原曲标记优先于它们**（`【オリジナル曲】` 的
+# Pillow Talk 就不能因为标题里带 MMD / 简介带了弱线索被判成翻唱）。
+LAYOUT_COVER_WORDS = ("mmd", "mikumikudance", "踊ってみた", "を踊って", "踊ってもら",
+                      "童謡", "替え歌")
 # 明显是原创的字样：只有它们、没有任何翻唱字样时才判「不是翻唱」
 ORIGINAL_WORDS = ("オリジナル", "書き下ろし", "新曲", "original")
 # 简介里「这是在翻唱」的线索（标题/tag 没写时再看简介）。
@@ -1118,6 +1347,12 @@ COVER_SENTENCE_RE = re.compile(r"[^\n]{2,60}?を[^\n。]{0,30}?歌(?:って|わ�
 #   sm8752783 →「元ネタは…sm3787346」（这句在 nicolog 的説明里）
 # 原创曲不会把别人的 sm 号当作「曲は / 原曲」引用，所以这条很可靠。
 SOURCE_HINT_RE = re.compile(r"(?:曲|原曲|元曲|本家|元ネタ|元動画)[^\n。]{0,16}s[mn]\d+")
+# 播放列表抄下来的标题里的**高置信**翻唱 / 版式记号（#65：删稿、取不到元数据的行用）。
+# MMD / 踊ってみた / 歌ってみた 都在这里 —— 这类标题哪怕同时写着 `オリジナル` 也照样是
+# 舞蹈 / 翻唱稿（`【MMD】…を踊ってみた`），不能因为原曲标记就漏判。
+TITLE_COVER_MARK_RE = re.compile(
+    r"mmd|miku\s*miku\s*dance|踊ってみた|を踊って|歌ってみた|歌わせてみた|カバー|トレス|"
+    r"替え歌|童謡|翻唱", re.I)
 # 「这个编号死活取不到元数据」的标记（削除 / 非公開）。上游据此改用别的线索判翻唱，
 # 前缀 `_` 让 `ChartRow.from_recognized()` 不会把它当成站上参数写进 bricks。
 NO_INFO_KEY = "_无元数据"
@@ -1126,13 +1361,16 @@ NO_INFO_KEY = "_无元数据"
 def looks_like_cover(info: Optional[dict]) -> bool:
     """这条稿件是不是**翻唱**（站上 `|翻唱 = 1` 那种）—— 只看 n 站元数据。
 
-    依据（按可信度）：
+    依据（按可信度，用户 2026-12-03 的 #65 调整过优先级）：
 
-    1. 标题 / tag 里有 `カバー`（`【UTAUカバー】`）、`歌ってみた`、`歌わせて`、`歌ってもら`、
-       `トレス`（描图 MAD）、`翻唱`、`cover`；
-    2. 标题 / tag 没写，但**简介**里提到 `本家` / `原曲` / `カバー` / `歌ってみた`（UP 主自己
-       写「本家様」就是在说这是翻唱），或者把别人的稿件当原曲引用（`曲はsm…`）；
-    3. 只有 `オリジナル` / `書き下ろし` 这类字样、没有任何翻唱字样 → 不是。
+    1. 标题 / tag 里有明确翻唱词（`カバー`、`歌ってみた`、`歌わせて`、`歌ってもら`、
+       `が歌う`、`トレス`、`翻唱`、`cover`）→ **是**（哪怕同时写着 `オリジナル`）；
+    2. 标题 / tag 有 `オリジナル` / `書き下ろし` / `新曲` / `original` 且没有明确翻唱词
+       → **不是**（治 #65 的 Pillow Talk【オリジナル曲】误标；简介里的弱线索也不能压过它）；
+    3. 标题 / tag 有版式类翻唱词（MMD / 踊ってみた / 童謡 / 替え歌）→ 是；
+    4. 标题 / tag 没写，但**简介**里提到 `本家` / `原曲` / `カバー` / `歌ってみた`（UP 主自己
+       写「本家様」就是在说这是翻唱），或者把别人的稿件当原曲引用（`曲はsm…`）→ 是；
+    5. 其余 → 不是。
 
     判断是启发式的（用户 2026-11-16 要求「通过 n 站视频的简介判断」），所以表格里这一格
     永远可改：程序只在空着的时候填。
@@ -1143,15 +1381,22 @@ def looks_like_cover(info: Optional[dict]) -> bool:
     tags = " ".join(str(tag) for tag in (info.get("tags") or []))
     description = str(info.get("description") or "")
     head = f"{title} {tags}".lower()
+    # 用户 2026-12-03 的 #65：`Pillow Talk` 的稿件标题写着 `【セルフカバー】`，站上这一格
+    # 是空的（自我翻唱 = 作者自己的歌，不算「翻唱别人的曲」）。要在 COVER_WORDS 之前判掉，
+    # 否则 `セルフカバー` 里的 `カバー` 会先命中。
+    if "セルフカバー" in head or "self cover" in head or "selfcover" in head:
+        return False
     if any(word in head for word in COVER_WORDS):
+        return True
+    if any(word in head for word in ORIGINAL_WORDS):
+        return False                             # 原曲标记压过简介弱线索 / 版式词
+    if any(word in head for word in LAYOUT_COVER_WORDS):
         return True
     body = description.lower()
     if any(word in body for word in COVER_HINTS):
         return True
     if SOURCE_HINT_RE.search(description) or COVER_SENTENCE_RE.search(description):
         return True
-    if any(word in head for word in ORIGINAL_WORDS):
-        return False
     return False
 
 
@@ -1161,7 +1406,14 @@ def _cover_from_titles(row: dict) -> bool:
     素材是播放列表页抄下来的视频标题（`raw_title`）与我们自己的曲名 —— 实测
     `…～とりぷるばか～【トレスMAD】`、`自作音源で『サイハテ』カバー`、
     `…を歌ってもらいました`、`綿歌チトセ ／ Fire◎Flower 【UTAUカバー】` 都在标题里写着。
+
+    用户 2026-12-03 的 #65：删稿 / 取不到元数据的行先看 `raw_title` 里的**高置信记号**
+    （`MMD` / `踊ってみた` / `歌ってみた` / `カバー` / `トレス` …），命中就判翻唱 ——
+    这类 OCR 标题常带 `【…】` 版式词，先整体看一遍比逐段猜稳。
     """
+    raw = str(row.get("raw_title") or "").strip()
+    if raw and TITLE_COVER_MARK_RE.search(raw):
+        return True
     for key in ("raw_title", "标题", "曲名"):
         title = str(row.get(key) or "").strip()
         if title and looks_like_cover({"title": title}):
@@ -1220,6 +1472,11 @@ def fill_row(row: dict, search: bool = True,
     if not str(row.get("歌姬") or "").strip():
         row["歌姬"] = (vocalists_from_tags(info.get("tags") or [])
                       or vocalists_from_title(info.get("title") or ""))
+    else:
+        # 卡片上抄来的歌姬（AI / OCR）只保留 n 站能对上的名字（#65：`和音Mako、重音Teto`
+        # 里 tags / 标题都没有和音Mako → 只留 `重音Teto`；全对不上时原样返回）。
+        evidence_title = str(row.get("raw_title") or title or "").strip()
+        row["歌姬"] = filter_vocalists(str(row["歌姬"]).strip(), info, title=evidence_title)
     if not str(row.get("曲名") or "").strip():
         row["曲名"] = clean_song_title(info.get("title") or "")
     if not str(row.get("翻唱") or "").strip():
@@ -1296,13 +1553,20 @@ def _reverse_vocalists() -> Dict[str, str]:
         table: Dict[str, str] = {}
         sources = [name_converter.vocaloid_names]
         sources.extend(characters for _engine, characters in name_converter.ENGINES)
-        # 用户手填的（`和音マコ: 和音Mako`）也要能反查回日文
+        # 用户手填的（`和音マコ: 和音Mako`）也要能反查回日文；
+        # 但 `UTAU: シオンクレバー` 这种通用词键要滤掉（否则 `シオンクレバー` 会反查成 `UTAU`）
         sources.insert(0, user_dict.load().get("vocalists") or {})
         for source in sources:
             for japanese, chinese in source.items():
+                if _is_generic_vocalist_key(japanese) or _is_generic_vocalist_key(chinese):
+                    continue
                 key = title_match_key(chinese)
                 if key and japanese:
                     table.setdefault(key, japanese)
+        for japanese, chinese in EXTRA_VOCALIST_ALIASES.items():
+            key = title_match_key(chinese)
+            if key and japanese:
+                table.setdefault(key, japanese)
         _REVERSE_VOCALISTS = table
     return _REVERSE_VOCALISTS
 
@@ -1575,9 +1839,11 @@ __all__ = ["CHARTS", "ChartSpec", "normalize_id", "parse_thumbinfo", "thumbinfo"
            "best_match", "parse_index", "page_video_id", "page_bilibili",
            "find_ranking_video", "parse_period", "parse_target_period", "format_publish",
            "format_row_time", "split_description", "clean_song_title", "core_title",
-           "vocalist_lookup", "normalize_vocalists", "vocalists_from_tags",
+           "vocalist_lookup", "reset_vocalist_cache", "normalize_vocalists",
+           "filter_vocalists", "vocalists_from_tags", "is_generic_vocalist_key",
            "vocalists_from_title", "first_vocalist", "fill_row", "nvapi_owner",
            "looks_like_cover", "find_bilibili", "check_cancelled", "JST", "CST", "NO_INFO_KEY",
+           "EXTRA_VOCALIST_ALIASES",
            "TITLE_CLEAR", "TITLE_MATCH_MIN", "TITLE_LOOSE_MIN", "SCORE_GAP",
            "WINDOW_MARGIN_DAYS", "MAX_QUERIES", "SEARCH_LIMIT", "BILIBILI_PAGE_SIZE",
            "BILIBILI_PAGES"]
