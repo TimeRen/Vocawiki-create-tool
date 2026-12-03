@@ -233,11 +233,19 @@ class VerifyRowTest(unittest.TestCase):
         self.assertIs(False, ok)
         self.assertIn("小于再生", why)
 
-    def test_wrong_weight_is_caught(self):
+    def test_wrong_printed_weight_is_solvable_and_corrected(self):
+        """用户 2026-12-03（#64）：数字对、只有印刷权重抄错的行不该判错。
+
+        以前按印刷的 1.00 算等式，判 False → 整行被清空（#64 的 4 行就是这么丢的）。
+        现在改成「求解」：存在合理权重能解释这一行 → 通过；再把解出的权重写回去。
+        """
         row = {"本周": "1", "得点": "19570", "再生": "4327", "评论": "326",
                "评论权重": "1.00", "收藏": "747"}
-        ok, _why = cr.verify_row(row, "2008")
-        self.assertIs(False, ok)
+        ok, why = cr.verify_row(row, "2008")
+        self.assertIs(True, ok, why)
+        cr.apply_weights([row], "2008")
+        self.assertEqual("0.93", row["评论权重"])
+
 
     def test_negative_weight_is_out_of_range(self):
         row = {"得点": "1550", "再生": "1550", "评论": "46", "评论权重": "-17.83", "收藏": "41"}

@@ -207,6 +207,28 @@ class WorkTest(unittest.TestCase):
         self.assertEqual("2个名次 · 识别38帧 · 视频来自站上已有页面 · 1行没找到稿件",
                          work.summary())
 
+    def test_summary_uses_the_new_numbers_report(self):
+        """用户 2026-12-03 的新口径：有数字 N 行 · 自洽 M · 存疑 K。"""
+        work = work_with([ce.ChartRow(rank="1", title="A", video_id="sm1")])
+        work.numbers_report = {
+            "numbered": 42, "consistent": 41,
+            "doubtful": [{"title": "右肩の蝶", "why": "得点与公式对不上"}],
+            "audit": {"monotonic": [], "shared": [], "rankless": [], "cover": []},
+        }
+        self.assertIn("有数字 42 行 · 自洽 41 · 存疑 1", work.summary())
+
+    def test_summary_counts_doubtful_from_left_when_missing(self):
+        """`doubtful` 还没落地时拿旧字段 `left` 的长度兜底。"""
+        work = work_with()
+        work.numbers_report = {"numbered": 3, "consistent": 2, "left": ["A", "B"]}
+        self.assertIn("有数字 3 行 · 自洽 2 · 存疑 2", work.summary())
+
+    def test_summary_keeps_the_old_wording_for_old_caches(self):
+        """旧缓存只有 checked/passed/left → 仍然写「数字校验x/y通过」。"""
+        work = work_with()
+        work.numbers_report = {"checked": 47, "passed": 42, "left": ["A"]}
+        self.assertIn("数字校验42/47通过", work.summary())
+
     def test_title(self):
         self.assertEqual("周刊UTAU排行榜52", work_with().title)
 

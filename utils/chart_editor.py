@@ -230,7 +230,10 @@ class ChartWork:
     frames: int = 0            # 识别时用了几帧
     source: str = ""           # 榜单视频是怎么找到的
     from_cache: bool = False   # 是不是直接沿用上次的识别结果
-    # 数字自检结果（`chart_recognize.recognize` 填）：`{checked, passed, left, ...}`
+    # 数字自检结果（`chart_recognize.recognize` 填）。新口径：
+    # `{numbered: 有数字的行数, consistent: 自洽行数, doubtful: [{title, why}],
+    #   cleared: 被清空的行数, audit: {monotonic, shared, rankless, cover}}`；
+    # 旧缓存里可能只有 `{checked, passed, left, repaired, reread}`，展示端两种都认。
     numbers_report: dict = field(default_factory=dict)
 
     @property
@@ -253,7 +256,21 @@ class ChartWork:
         if extra:
             parts.append(f"{extra}行在番外榜")
         report = self.numbers_report or {}
-        if report.get("checked"):
+        if "numbered" in report:
+            # 新口径（用户 2026-12-03）：有多少行读到数字、其中多少行自洽、多少首存疑。
+            # 旧报告的 `left` 只记「存疑曲名」，没有 `doubtful` 时拿它的长度兜底，
+            # 这样新字段先落地、`chart_recognize` 还没改完时也能显示。
+            numbered = int(report.get("numbered") or 0)
+            consistent = report.get("consistent")
+            if consistent is None:
+                consistent = report.get("passed", 0)
+            doubtful = report.get("doubtful")
+            if doubtful is None:
+                doubtful = report.get("left") or []
+            parts.append(f"有数字 {numbered} 行 · 自洽 {int(consistent or 0)} · "
+                         f"存疑 {len(doubtful)}")
+        elif report.get("checked"):
+            # 旧口径（旧缓存沿用）：`数字校验x/y通过`。
             parts.append(f"数字校验{report.get('passed', 0)}/{report['checked']}通过")
         return " · ".join(parts)
 
@@ -482,7 +499,7 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
                 playlist=work.playlist or None, duration=duration, refetch=refetch,
                 parallel=int(getattr(cfg, "ai_parallel", 1) or 1),
                 rule=str(work.rule or ""), numbers_report=numbers_report)
-            if numbers_report.get("checked"):
+            if numbers_report.get("checked") or numbers_report.get("numbered"):
                 work.numbers_report = numbers_report
         except ui.RunCancelled:
             raise

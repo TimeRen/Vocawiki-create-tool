@@ -256,15 +256,57 @@ class ChartPanel(QtWidgets.QWidget):
         self.set_status(self._opening_hint(work))
 
     def _opening_hint(self, work) -> str:
-        """打开时的提示：数字自查没通过的优先说（那是要动手补的）。"""
+        """打开时的提示：数字自查有疑点的优先说（那是要动手核对的）。
+
+        新报告（`numbers_report`）的口径是「有数字N行，自洽M行，K首待核对」，
+        存疑曲名先列前 3 首、其余用「等K首」带过；收尾审计（重复数字组 / 主榜得点
+        顺序 / 翻唱漏标 / 没名次）各补一句。旧缓存只有 `checked/passed/left` 时
+        仍然退回「数字校验x/y通过」。
+        """
         notes: List[str] = []
         report = getattr(work, "numbers_report", None) or {}
+        audit = report.get("audit") or {}
         left = [str(name) for name in report.get("left") or [] if str(name).strip()]
-        if left:
+        if "numbered" in report:
+            numbered = int(report.get("numbered") or 0)
+            consistent = report.get("consistent")
+            if consistent is None:
+                consistent = report.get("passed", 0)
+            doubtful = report.get("doubtful")
+            if doubtful is None:
+                pending = len(left)
+                titles = left
+            else:
+                pending = len(doubtful)
+                titles = [str((item or {}).get("title") or "").strip()
+                          for item in doubtful if isinstance(item, dict)]
+                titles = [title for title in titles if title]
+            hint = f"有数字 {numbered} 行，自洽 {int(consistent or 0)} 行"
+            if pending:
+                shown = "、".join(titles[:3])
+                more = f"等{pending}首" if pending > 3 else ""
+                hint += f"，{pending} 首待核对：{shown}{more}" if shown \
+                    else f"，{pending} 首待核对"
+            notes.append(hint)
+        elif left:
+            # 旧口径（旧缓存沿用）：`数字校验x/y通过，…待核对`。
             shown = "、".join(left[:3])
             more = f"等{len(left)}首" if len(left) > 3 else ""
             notes.append(f"数字校验{report.get('passed', 0)}/{report.get('checked', 0)}行通过，"
                          f"{shown}{more}待核对")
+        if audit:
+            shared = [item for item in audit.get("shared") or [] if item]
+            monotonic = [item for item in audit.get("monotonic") or [] if item]
+            cover = [item for item in audit.get("cover") or [] if item]
+            rankless = [item for item in audit.get("rankless") or [] if item]
+            if shared:
+                notes.append(f"{len(shared)} 组数字重复已清理")
+            if monotonic:
+                notes.append(f"主榜得点顺序有 {len(monotonic)} 处异常")
+            if cover:
+                notes.append(f"{len(cover)} 首疑似翻唱未标")
+            if rankless:
+                notes.append(f"{len(rankless)} 首没有名次")
         if work is not None:
             limit = chart_editor.main_limit()
             gaps = chart_recognize.missing_ranks(

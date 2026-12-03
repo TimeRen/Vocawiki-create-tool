@@ -251,6 +251,43 @@ class ChartPanelTest(BasePanelTest):
         self.panel.start({"work": work})
         self.assertIn("缺第1、2、3、4、5名", self.panel.status_label.text())
 
+    def test_opening_hint_leads_with_the_new_numbers_report(self):
+        """新口径：有数字N行，自洽M行，K首待核对：前3首…（存疑优先说）。"""
+        work = _work()
+        work.numbers_report = {
+            "numbered": 42, "consistent": 41,
+            "doubtful": [{"title": "右肩の蝶", "why": "等式对不上"},
+                         {"title": "白花", "why": "无解"},
+                         {"title": "Lilium", "why": "硬矛盾"},
+                         {"title": "炉心融解", "why": "无解"}],
+        }
+        self.panel.start({"work": work})
+        full = self.panel.status_label.toolTip() or self.panel.status_label.text()
+        self.assertIn("有数字 42 行，自洽 41 行，4 首待核对：", full)
+        self.assertIn("右肩の蝶、白花、Lilium等4首", full)
+        self.assertIn("有数字 42 行", self.panel.summary_label.text())
+
+    def test_opening_hint_lists_the_audit_trail(self):
+        """收尾审计：重复数字组 / 主榜顺序 / 翻唱漏标 / 没名次，各补一句。"""
+        work = _work()
+        work.numbers_report = {
+            "numbered": 42, "consistent": 42, "doubtful": [],
+            "audit": {"shared": [["A", "B"]], "monotonic": ["#9 得点比 #8 高"],
+                      "cover": ["A", "B", "C"], "rankless": ["D"]},
+        }
+        hint = self.panel._opening_hint(work)
+        self.assertIn("1 组数字重复已清理", hint)
+        self.assertIn("主榜得点顺序有 1 处异常", hint)
+        self.assertIn("3 首疑似翻唱未标", hint)
+        self.assertIn("1 首没有名次", hint)
+
+    def test_opening_hint_keeps_the_old_wording_for_old_caches(self):
+        """旧缓存只有 checked/passed/left → 仍然写「数字校验x/y通过」。"""
+        work = _work()
+        work.numbers_report = {"checked": 47, "passed": 42, "left": ["白花"]}
+        self.panel.start({"work": work})
+        self.assertIn("数字校验42/47行通过", self.panel.status_label.text())
+
     def test_reset_clears_everything(self):
         self.panel.reset()
         self.assertIsNone(self.panel.work)

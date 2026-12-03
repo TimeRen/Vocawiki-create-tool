@@ -541,7 +541,13 @@ SPACE_RE = re.compile(r"[ \u3000]+")
 WRAPPED_QUOTES = {("『", "』"), ("「", "」")}
 # 「这是翻唱」的记号：`～カバー～` / `(カバー)` / `【カバー】`（用户 2026-11-16 要求曲名里剥掉）。
 # 只认被 ～ 或括号包起来的，`カバー曲` 这种不带标记的不动。
-COVER_TOKEN_RE = re.compile(r"[～~]\s*カバー\s*[～~]|[（(【\[]\s*カバー\s*[）)】\]]")
+# 「这是翻唱」的记号：`～カバー～` / `(カバー)` / `(カバー曲)` / `「カバー曲」` / `【カバー】`
+# （用户 2026-11-16 要求曲名里剥掉；2026-12-03 补上 `カバー曲` 与引号写法 —— #64 的
+#  `夢音リアト(ボウネリアト) - ロミオとシンデレラ 「カバー曲」` 尾巴不清掉就切不出曲名）。
+# 只认被 ～ / 括号 / 引号包起来的，`カバー曲` 这种不带标记的不动。
+COVER_TOKEN_RE = re.compile(r"[～~]\s*カバー\s*[～~]"
+                            r"|[（(【\[]\s*カバー(?:曲)?\s*[）)】\]]"
+                            r"|[『「]\s*カバー(?:曲)?\s*[』」]")
 # `「 X 」/歌姬`：斜杠前是引号包住的曲名、后面是歌姬（用户 2026-11-19 的 #61 第 5 名）
 SLASH_TITLE_RE = re.compile(r"^\s*[『「]\s*(?P<title>[^』」]{1,60}?)\s*[』」]\s*[／/]\s*(?P<rest>.+)$")
 # `前缀「X」（歌姬）`：引号里是整首曲名、后面括号里是歌姬
@@ -553,9 +559,40 @@ ONE_BRACKET_RE = re.compile(r"^[^『]{0,12}?\d+\s*人で\s*[『](?P<title>[^』]
 VOCALIST_MIX_RE = re.compile(r"^[^\n・]{0,40}[×][^\n・]{0,40}・(?P<title>[^\n・]{2,80})$")
 # `Xの「Y」`：`Mac音ナナの「ナナ ナナ★ナイトフィーバー」` → `ナナ ナナ★ナイトフィーバー`
 NO_QUOTED_RE = re.compile(r"^[^『「]{1,24}?の\s*[『「](?P<title>[^』」]{2,60})[』」]\s*$")
-# `A - B`：左边是英字 / 假名歌手名（`Kurumi Reita - Melt` → `Melt`）
-DASH_TITLE_RE = re.compile(r"^(?P<left>[A-Za-z][A-Za-z0-9_.·\s]{1,30}?)\s*[-–—]\s*"
+# `A - B`：左边是英字 / 假名歌手名（`Kurumi Reita - Melt` → `Melt`）。
+# 连字符**两侧都要有空格**才算这种版式 —— `LEVEL5-Judgelight-` /
+# `Double-Action SWORD-FORM` 是曲名本身，不能切（用户 2026-12-03 的 #64）。
+DASH_TITLE_RE = re.compile(r"^(?P<left>[A-Za-z][A-Za-z0-9_.·\s]{1,30}?)\s+[-–—]\s+"
                            r"(?P<title>[^\s\-–—][^\n]{1,60})$")
+# `A配布／B（…カバー）`：左边是音源配布说明、`／` 右边才是曲名
+# （#64：`波音リツ"強"連続音配布／ラビリンス（鏡音リン曲カバー）` → `ラビリンス`）
+HAIFU_SLASH_RE = re.compile(r"^[^\n／/]{1,48}?配布\s*[／/]\s*(?P<title>[^\n（()）]{1,80}?)"
+                            r"(?:\s*[（(][^（()）]{1,60}[）)])?\s*$")
+# `A：オリジナル曲：B`（#64：`和音マコ：オリジナル曲：デリュージョン・ガール`）
+COLON_ORIGINAL_RE = re.compile(r"^[^\n：:]{1,48}[：:]\s*(?:オリジナル曲|オリジナル)\s*[：:]\s*"
+                               r"(?P<title>[^\n]{2,80})$")
+# 整串以 `オリジナル曲「B」` 开头（#64：`オリジナル曲「春歌終灯」` → `春歌終灯`）；
+# `ORIGINAL_QUOTED_RE` 要求前面还有歌手名，这里管没有前缀的写法。
+ORIGINAL_LEAD_QUOTED_RE = re.compile(r"^(?:オリジナル曲|オリジナル)\s*[『「]"
+                                     r"(?P<title>[^』」]{2,80})[』」]\s*(?:【[^】]*】)?\s*$")
+# `A「B」【…】`：引号里是曲名（#64：`リツ「食らえ‥ストロング・ヴォイス・マテリアル！！」`）
+# `A「B」【…】`：引号里是曲名（#64：`リツ「食らえ‥ストロング・ヴォイス・マテリアル！！」`）。
+# 前缀限制为**短且无空格**的名字（歌姬名一般 2～6 字）：`スペースたこルカ伝説 宇宙編「たことの遭遇」`
+# 这种「系列名 + 引号副标题」是站上原样的曲名，不能切（用户 2026-12-03 用真实 #64 标题切坏的回归）。
+NAME_QUOTED_RE = re.compile(r"^[^\n『「【\]\s]{1,6}[「](?P<title>[^」]{2,80})[」]"
+                            r"\s*(?:【[^】]*】\s*)*$")
+# `Aが「B」歌ってもらった`（#64：`三舟由一が「 トエト」歌ってもらった。` → `トエト`）
+GA_KUTTE_MORATTA_RE = re.compile(r"^[^\n『「]{1,40}?が\s*「(?P<title>[^」]{1,80})」\s*"
+                                 r"歌ってもらった[^\n]*$")
+# `B『C』`：后半是翻唱歌姬名，只取前面的曲名（#64：
+# `Magnet Shot.ver『霧音ニズx光音ツヒ』` → `Magnet Shot.ver`）。
+# 引号前一个字是 で/が/に/を/の 时不切（`和音マコで『ワールドイズマイン』` 是站上的曲名）。
+TITLE_QUOTED_TAG_RE = re.compile(r"^(?P<title>[^\n『「]{2,80}?)\s*[『「]"
+                                 r"(?P<tag>[^』」]{1,80})[』」]\s*$")
+# `A(…) - B`：左边是带括号的写法、右边才是曲名（#64：
+# `夢音リアト(ボウネリアト) - ロミオとシンデレラ` → `ロミオとシンデレラ`）
+PAREN_DASH_RE = re.compile(r"^[^\n]{1,60}?[（(][^（()）]{1,60}[）)]\s+[-–—]\s+"
+                           r"(?P<title>[^\n]{2,80})$")
 # `…でオリジナル曲：Y`（`和音マコでオリジナル曲：私と黒メガネと。`）
 DE_ORIGINAL_RE = re.compile(r"^.{2,40}?で\s*(?:オリジナル曲|オリジナル)\s*[:：]\s*"
                             r"(?P<title>[^\n]{2,60})$")
@@ -616,20 +653,64 @@ def clean_song_title(text: str) -> str:
        → `炉心融解(Hard-R.K.mix)`）；句内的 `『』`、`（）` 都是原文，不动；
     3. `～カバー～` / `(カバー)` / `【カバー】` 这类「这是翻唱」的记号剥掉
        （`Packaged ～カバー～ 再エンコ版` → `Packaged 再エンコ版`）；
-    4. 下面四种「歌姬 + 曲名」混写取曲名（用户 2026-11-19 的 #61 第 5 / 10 / 18 名与番外 3）：
+    4. 下面这些「歌姬 + 曲名」混写取曲名（用户 2026-11-19 的 #61 第 5 / 10 / 18 名与番外 3、
+       2026-12-02 的 #63、2026-12-03 的 #64）：
        `「 １ 」/春歌ナナ` → `1`、`UTAUオリジナル「風が吹いて、雲が晴れて」（欲音ルコ）`
        → `風が吹いて、雲が晴れて`、`teto kasane×komemitsu・時の足音` → `時の足音`、
        `UTAU娘8人で『テトテト☆ファイヤーエンドレスナイト』` → `テトテト☆…`。
        只在「取出来的曲名 ≥2 字」时才用，其余情况原样保留。
+
+    洗法是**固定点**：反复洗到结果不再变化（最多 3 轮），保证
+    `clean_song_title(clean_song_title(x)) == clean_song_title(x)`。单轮规则只会把标题
+    变短或不变（不会变长），所以不会来回振荡；同时注意别把有意义的前缀越洗越短 ——
+    `LEVEL5-Judgelight-` / `Double-Action SWORD-FORM` 里的连字符两侧没有空格，
+    不是「歌手 - 曲名」的版式，必须原样保留（用户 2026-12-03 的 #64）。
+    """
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return ""
+    for _round in range(3):                     # 固定点：一般 1~2 轮就稳定
+        once = _clean_song_title_once(cleaned)
+        if once == cleaned:
+            break
+        cleaned = once
+    return cleaned
+
+
+def _clean_song_title_once(text: str) -> str:
+    """洗一遍曲名（`clean_song_title` 的固定点循环用它）。
+
+    整串只有一对 `【…】` 时先拆括号再洗 —— 否则 `SONG_BRACKET_RE` 会把整串删空、
+    后面只能原样保留原文（#64 的 `【和音マコ：オリジナル曲：デリュージョン・ガール】`）。
+    拆开括号后**真的洗出了曲名**才用，洗不出来仍按原逻辑保留原文（`【歌ってみた】` 不动）。
     """
     raw = str(text or "").strip()
     if not raw:
         return ""
+    inner = _unwrap_song_brackets(raw)
+    if inner != raw:
+        by_inner = _clean_song_title_text(inner)
+        if by_inner != inner:
+            return by_inner
+    return _clean_song_title_text(raw)
+
+
+def _clean_song_title_text(raw: str) -> str:
+    """单轮清洗的主流程（去 `【…】` → 去整句引号 → 去翻唱记号 → 取曲名 → 去尾部噪声）。"""
     stripped = SPACE_RE.sub(" ", SONG_BRACKET_RE.sub(" ", raw)).strip() or raw
     stripped = _unwrap_quotes(stripped)
     without_cover = SPACE_RE.sub(" ", COVER_TOKEN_RE.sub(" ", stripped)).strip()
     trimmed = _trim_to_song_title(without_cover or stripped) or without_cover or stripped
     return _strip_title_tail(trimmed)
+
+
+def _unwrap_song_brackets(text: str) -> str:
+    """整串只有一对 `【…】` 时去掉那对括号；否则原样返回。"""
+    raw = str(text or "").strip()
+    if len(raw) > 2 and raw.startswith("【") and raw.endswith("】") \
+            and raw.count("【") == 1 and raw.count("】") == 1:
+        return raw[1:-1].strip() or raw
+    return raw
 
 
 def _strip_title_tail(text: str) -> str:
@@ -693,6 +774,10 @@ def _trim_to_song_title(text: str) -> str:
     用户 2026-12-02（#63 一次补齐）：`A×B／X`、`X vo.Y`、`Aが歌う『X』`、`Aで「X」`、
     `[歌姫]X[オリジナル]`、`Aに「X」を歌ってもらった`、`AでX`（A 是歌姬）。
 
+    用户 2026-12-03（#64 一次补齐）：`A配布／B（…カバー）`、`A：オリジナル曲：B`、
+    `オリジナル曲「B」`、`A「B」【…】`、`Aが「B」歌ってもらった`、`B『C』`（C 是歌姬）、
+    `A(…) - B`。
+
     取不出来返回空串（调用方原样保留原文）。
     """
     raw = str(text or "").strip()
@@ -702,9 +787,12 @@ def _trim_to_song_title(text: str) -> str:
     for pattern, minimum in ((SLASH_TITLE_RE, 1), (QUOTED_SONG_RE, 2),
                              (VOCALIST_MIX_RE, 2), (ONE_BRACKET_RE, 2),
                              (NO_QUOTED_RE, 2), (DE_ORIGINAL_RE, 2),
-                             (ORIGINAL_QUOTED_RE, 2),
+                             (COLON_ORIGINAL_RE, 2),
+                             (ORIGINAL_QUOTED_RE, 2), (ORIGINAL_LEAD_QUOTED_RE, 2),
                              (MIX_SLASH_RE, 2), (GA_UTAU_RE, 2), (DE_QUOTED_RE, 2),
-                             (NI_QUOTED_RE, 2), (VO_RE, 2),
+                             (NI_QUOTED_RE, 2), (GA_KUTTE_MORATTA_RE, 2),
+                             (VO_RE, 2), (HAIFU_SLASH_RE, 2),
+                             (NAME_QUOTED_RE, 2), (PAREN_DASH_RE, 2),
                              (DASH_TITLE_RE, 2)):
         match = pattern.match(raw)
         if not match:
@@ -712,6 +800,9 @@ def _trim_to_song_title(text: str) -> str:
         title = _compact_title(match.group("title"))
         if len(title) >= minimum:
             return title
+    before_tag = _title_before_quoted_tag(raw)
+    if before_tag:
+        return before_tag
     leader = _de_vocalist_title(raw)
     if leader:
         return leader
@@ -721,6 +812,31 @@ def _trim_to_song_title(text: str) -> str:
         if len(title) >= 2:
             return title
     return ""
+
+
+def _title_before_quoted_tag(text: str) -> str:
+    """`B『C』`（C 是翻唱歌姬）→ `B`。
+
+    用户 2026-12-03 的 #64：`Magnet Shot.ver『霧音ニズx光音ツヒ』` 的曲名是
+    `Magnet Shot.ver`。但引号前一个字是 で/が/に/を/の 时不切 ——
+    `和音マコで『ワールドイズマイン』` 是站上原样的曲名（既有用例盯着这一点）。
+
+    用户 2026-12-03 用真实标题跑出来的回归：`ボーカロイドたちの日常２４『道化師の面接』`
+    的引号里是**副标题**，站上曲名就是整串，不能切。所以只有引号里看起来像「歌姬名」
+    （有 `x` / `×` / `&` / `、`）或前缀以 `ver` 结尾时才切。
+    """
+    match = TITLE_QUOTED_TAG_RE.match(str(text or "").strip())
+    if not match:
+        return ""
+    title = _compact_title(match.group("title"))
+    if len(title) < 2 or title[-1] in "でがにをの":
+        return ""
+    tag = str(match.group("tag") or "")
+    looks_like_names = any(separator in tag for separator in ("x", "×", "ｘ", "X", "&", "＆",
+                                                              "、", ","))
+    if not looks_like_names and not title.lower().endswith("ver"):
+        return ""
+    return title
 
 
 def _de_vocalist_title(text: str) -> str:
@@ -982,13 +1098,17 @@ def clean_producer(name: object, vocalist: object = "") -> str:
 
 
 COVER_WORDS = ("カバー", "歌ってみた", "歌ってもら", "歌わせて", "が歌う", "トレス", "翻唱",
-               "covered by", "cover")
+               "covered by", "cover",
+               # 用户 2026-12-03 的 #64：这几类也是翻唱。`mmd` 比较前会 lower。
+               "mmd", "踊ってみた", "を踊って", "踊ってもら", "童謡", "替え歌", "歌って貰")
 # 明显是原创的字样：只有它们、没有任何翻唱字样时才判「不是翻唱」
 ORIGINAL_WORDS = ("オリジナル", "書き下ろし", "新曲", "original")
-# 简介里「这是在翻唱」的线索（标题/tag 没写时再看简介）
+# 简介里「这是在翻唱」的线索（标题/tag 没写时再看简介）。
+# `mmd` 不放进这里：简介里提到 MMD 往往只是说用了 MMD 素材，不代表这是翻唱。
 COVER_HINTS = ("本家", "原曲", "カバー", "歌ってみた", "covered by", "原曲様", "歌わせてみた",
                "元ネタ", "元動画", "歌ってもら", "歌わせて", "歌ってくれ", "歌わせていただ",
-               "歌ってもらい")
+               "歌ってもらい", "踊ってみた", "を踊って", "踊ってもら", "童謡", "替え歌",
+               "歌って貰")
 # 「〇〇を××に歌ってもらいました」这种把曲名当宾语的写法也是翻唱（用户 2026-11-19）：
 # 第 61 期第 11 名 sm9250978 的简介是「…初音ミクの消失をドナルドに歌ってもらいました」，
 # 标题/tag 里一个翻唱字样都没有，以前就判成「不是翻唱」。

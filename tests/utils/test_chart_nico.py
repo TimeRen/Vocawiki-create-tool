@@ -419,6 +419,28 @@ class CoverTest(unittest.TestCase):
         self.assertTrue(cn.looks_like_cover({"title": "【UTAU】右肩の蝶 歌わせてみた【井上 サユリ】"}))
         self.assertFalse(cn.looks_like_cover({"title": "【嘘音ズニ】　You　【UTAU】"}))
 
+    def test_cover_words_from_chart_64(self):
+        """用户 2026-12-03 的 #64：MMD・踊ってみた・童謡・替え歌 也算翻唱。"""
+        for title in ("【MMD】和音マコで炉心融解",
+                      "【UTAU】炉心融解 踊ってみた",
+                      "炉心融解を踊ってみた",
+                      "炉心融解 踊ってもらった",
+                      "【童謡】かえるの合唱",
+                      "替え歌 炉心融解"):
+            self.assertTrue(cn.looks_like_cover({"title": title, "tags": ["UTAU"]}))
+        self.assertTrue(cn.looks_like_cover({"title": "炉心融解", "tags": ["UTAU", "MMD"]}))
+        self.assertTrue(cn.looks_like_cover({"title": "【UTAU】歌って貰った"}))
+        # MMD 只在标题 / tag 里算：简介里提到 MMD 常常只是说用了 MMD 素材
+        self.assertFalse(cn.looks_like_cover(
+            {"title": "炉心融解", "tags": ["UTAU"],
+             "description": "MMDで作った動画です"}))
+
+    def test_original_words_still_win_over_the_new_cover_words(self):
+        """纯原创（没有翻唱字样）仍然是 False，别被新加的翻唱词带偏。"""
+        self.assertFalse(cn.looks_like_cover(
+            {"title": "【オリジナル】新しい曲", "tags": ["UTAU"],
+             "description": "書き下ろしです"}))
+
     def test_fill_row_marks_cover_but_keeps_a_manual_value(self):
         info = {"id": "sm8673630", "title": "【UTAUカバー】La voix", "tags": ["UTAUカバー曲"],
                 "description": "", "uploader": "P", "date_jst": None}
@@ -619,6 +641,71 @@ class CleanTitleTest(unittest.TestCase):
         self.assertEqual("炉心融解",
                          cn.clean_song_title("重音テトに「炉心融解」を歌ってもらった【Full ver.】"))
         self.assertEqual("炉心融解", cn.clean_song_title("【ＵＴＡＵ】重音テトで炉心融解【講座】"))
+
+    def test_titles_from_chart_64(self):
+        """用户 2026-12-03 的 #64：这几种句式都要取到曲名。"""
+        # `A配布／B（…カバー）` → B
+        self.assertEqual("ラビリンス",
+                         cn.clean_song_title('波音リツ"強"連続音配布／ラビリンス'
+                                             "（鏡音リン曲カバー）"))
+        # `A：オリジナル曲：B` → B
+        self.assertEqual("デリュージョン・ガール",
+                         cn.clean_song_title("和音マコ：オリジナル曲：デリュージョン・ガール"))
+        # 整串以 `オリジナル曲「B」` 开头 → B
+        self.assertEqual("春歌終灯", cn.clean_song_title("オリジナル曲「春歌終灯」"))
+        # `A「B」【…】` → B
+        self.assertEqual("食らえ‥ストロング・ヴォイス・マテリアル！！",
+                         cn.clean_song_title("リツ「食らえ‥ストロング・ヴォイス・マテリアル！！」"))
+        # `Aが「B」歌ってもらった` → B
+        self.assertEqual("トエト", cn.clean_song_title("三舟由一が「 トエト」歌ってもらった。"))
+        # `B『C』`（C 是翻唱歌姬）→ B
+        self.assertEqual("Magnet Shot.ver",
+                         cn.clean_song_title("Magnet Shot.ver『霧音ニズx光音ツヒ』"))
+        # `A(…) - B` → B
+        self.assertEqual("ロミオとシンデレラ",
+                         cn.clean_song_title("夢音リアト(ボウネリアト) - ロミオとシンデレラ"))
+        # 整串只有一对【…】时先拆括号再洗，不能因为删空括号就保留原文
+        self.assertEqual("デリュージョン・ガール",
+                         cn.clean_song_title("【和音マコ：オリジナル曲：デリュージョン・ガール】"))
+
+    def test_real_chart_64_titles_are_not_over_cleaned(self):
+        """用户 2026-12-03：拿 #64 真实缓存跑出来的回归 —— 以下三首站上曲名是整串，不能切。"""
+        # 引号里是副标题（不是歌姬名）：`B『C』` 规则不能动
+        self.assertEqual("ボーカロイドたちの日常２４『道化師の面接』",
+                         cn.clean_song_title("【トークロイド】ボーカロイドたちの日常２４『道化師の面接』"))
+        # 前缀很长（系列名 + 引号副标题）：`A「B」` 规则只认短歌姬名
+        self.assertEqual("スペースたこルカ伝説 宇宙編「たことの遭遇」",
+                         cn.clean_song_title("【紙芝居】スペースたこルカ伝説　宇宙編「たことの遭遇」"))
+        # 尾部 `「カバー曲」` 是翻唱记号，清掉之后 `A(…) - B` 才能切出曲名
+        self.assertEqual("ロミオとシンデレラ",
+                         cn.clean_song_title("夢音リアト(ボウネリアト) - ロミオとシンデレラ 「カバー曲」"))
+
+    def test_cleaning_is_idempotent(self):
+        """用户 2026-12-03 的 #64：洗过一遍的结果再洗一遍也不能变（c(c(x)) == c(x)）。"""
+        titles = [
+            "LEVEL5-Judgelight-",                    # 连字符两侧没空格，是曲名本身
+            "Double-Action SWORD-FORM",              # 同上，别越洗越短
+            '波音リツ"強"連続音配布／ラビリンス（鏡音リン曲カバー）',
+            "和音マコ：オリジナル曲：デリュージョン・ガール",
+            "オリジナル曲「春歌終灯」",
+            "リツ「食らえ‥ストロング・ヴォイス・マテリアル！！」",
+            "三舟由一が「 トエト」歌ってもらった。",
+            "Magnet Shot.ver『霧音ニズx光音ツヒ』",
+            "夢音リアト(ボウネリアト) - ロミオとシンデレラ",
+            "【UTAU連続音】Lilium　【重音テト】",
+            "『炉心融解(Hard-R.K.mix)』",
+            "和音マコで『ワールドイズマイン』",
+        ]
+        for title in titles:
+            once = cn.clean_song_title(title)
+            self.assertEqual(once, cn.clean_song_title(once), title)
+
+    def test_dash_title_needs_spaces_around_the_hyphen(self):
+        """用户 2026-12-03 的 #64：连字符两侧都有空格才算 `歌手 - 曲名`。"""
+        self.assertEqual("Melt", cn.clean_song_title("Kurumi Reita - Melt"))
+        self.assertEqual("LEVEL5-Judgelight-", cn.clean_song_title("LEVEL5-Judgelight-"))
+        self.assertEqual("Double-Action SWORD-FORM",
+                         cn.clean_song_title("Double-Action SWORD-FORM"))
 
     def test_plain_titles_survive(self):
         for title in ("GO MY WAY", "a day in the loop.", "オーバーザドリーム", "マクロスじゃなくてテトロス"):
