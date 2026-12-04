@@ -35,12 +35,13 @@ WIKITEXT = """
 
 
 class Row:
-    """够用的假 ChartRow（只用到 video_id / last / section）。"""
+    """够用的假 ChartRow（只用到 video_id / title / last / section）。"""
 
-    def __init__(self, video_id, last="", section=""):
+    def __init__(self, video_id, last="", section="", title=""):
         self.video_id = video_id
         self.last = last
         self.section = section
+        self.title = title
 
 
 class ParseRanksTest(unittest.TestCase):
@@ -115,6 +116,43 @@ class PreviousRanksTest(unittest.TestCase):
 
         cp.forget()
         self.assertEqual({}, cp.previous_ranks(SPEC, 53, fetch=boom))
+
+
+class TitleBackfillTest(unittest.TestCase):
+    """#66（2026-12-04）：上一期条目按 `|id` 只对得上 3 行，其余靠曲名兜底。"""
+
+    def tearDown(self):
+        cp.forget()
+
+    def test_parses_titles(self):
+        titles = cp.parse_titles(WIKITEXT)
+        self.assertEqual("そう言えば、忘れてた", titles["8731570"])
+        self.assertEqual("カルシウムガール", titles["8726609"])
+
+    def test_falls_back_to_the_title_when_the_id_differs(self):
+        rows = [Row("sm9999999", title="カルシウムガール", section="番外")]
+        titles = cp.parse_titles(WIKITEXT)
+        self.assertEqual(1, cp.apply_last_rank(rows, cp.parse_ranks(WIKITEXT), titles))
+        self.assertEqual("1", rows[0].last)
+
+    def test_mmd_rows_never_get_a_main_chart_last_rank(self):
+        rows = [Row("sm9999999", title="カルシウムガール", section="MMD杯")]
+        titles = cp.parse_titles(WIKITEXT)
+        self.assertEqual(0, cp.apply_last_rank(rows, cp.parse_ranks(WIKITEXT), titles))
+        self.assertEqual("", rows[0].last)
+
+    def test_previous_titles_share_one_fetch(self):
+        calls = []
+
+        def fetch(title):
+            calls.append(title)
+            return WIKITEXT
+
+        cp.forget()
+        ranks = cp.previous_ranks(SPEC, 53, fetch=fetch)
+        titles = cp.previous_titles(SPEC, 53, fetch=fetch)
+        self.assertTrue(ranks and titles)
+        self.assertEqual(1, len(calls), "名次表和曲名表共用一次请求")
 
 
 if __name__ == "__main__":

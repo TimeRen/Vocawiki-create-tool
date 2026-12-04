@@ -681,7 +681,8 @@ def fill_last_ranks(work: "ChartWork") -> int:
     table = chart_previous.previous_ranks(work.spec, work.index)
     if not table:
         return 0
-    filled = chart_previous.apply_last_rank(rows, table)
+    titles = chart_previous.previous_titles(work.spec, work.index)
+    filled = chart_previous.apply_last_rank(rows, table, titles)
     if filled:
         logging.info("榜单：按第%d期条目补了%d行的上周名次", int(work.index) - 1, filled)
     return filled

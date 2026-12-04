@@ -76,6 +76,9 @@ BADGE_NAMES = tuple(BADGES)
 SEQUENCE_BADGES = ("HISTORY", "OP", "ED")
 # 番外榜的小节标题（与《周刊UTAU排行榜52》页面逐字节一致）
 SECTION_EXTRA_HEADING = "=== UTAU番外榜 ==="
+# #66 起，MMD 杯独立成节（放在番外榜之后、名次重新从 1 开始，见《周刊UTAU排行榜66》）。
+SECTION_MMD = "MMD杯"
+SECTION_MMD_HEADING = "=== MMD杯 ==="
 
 
 
@@ -296,16 +299,22 @@ def render(work) -> str:
             if str(row.section or "").strip() != "新音源"]
     groups: List[Tuple[str, List[Dict[str, object]]]] = []
     main_rows = [row.to_params() for row in live
-                 if str(row.section or "").strip() != "番外"]
+                 if str(row.section or "").strip() not in ("番外", SECTION_MMD)]
     extra_rows = [row.to_params() for row in live if str(row.section or "").strip() == "番外"]
+    mmd_rows = [row.to_params() for row in live
+                if str(row.section or "").strip() == SECTION_MMD]
     main_rows, folded = _drop_duplicate_bricks(main_rows)
     extra_rows, extra_folded = _drop_duplicate_bricks(extra_rows)
-    if folded or extra_folded:
-        logging.info("榜单：写进条目前又合并了%d条重复卡片", folded + extra_folded)
+    mmd_rows, mmd_folded = _drop_duplicate_bricks(mmd_rows)
+    if folded or extra_folded or mmd_folded:
+        logging.info("榜单：写进条目前又合并了%d条重复卡片",
+                     folded + extra_folded + mmd_folded)
     if main_rows:
         groups.append(("", main_rows))
     if extra_rows:
         groups.append((SECTION_EXTRA_HEADING, extra_rows))
+    if mmd_rows:
+        groups.append((SECTION_MMD_HEADING, mmd_rows))
     return render_page(header_params,
                        lead_sentence(work.spec, work.index, work.publish, work.uploader,
                                      work.rule),
@@ -320,4 +329,5 @@ def page_title(work) -> str:
 __all__ = ["header", "brick", "parse_bricks", "parse_header", "plain_id", "id_prefix",
            "lead_sentence", "navbox", "video_section", "render_page", "render", "page_title",
            "badge_params", "BADGES", "BADGE_NAMES", "SEQUENCE_BADGES", "SECTION_EXTRA_HEADING",
+           "SECTION_MMD", "SECTION_MMD_HEADING",
            "HEADER_ORDER", "ROW_ORDER", "CATEGORY", "BRICK_TEMPLATE"]

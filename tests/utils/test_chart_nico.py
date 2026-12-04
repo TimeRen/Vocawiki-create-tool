@@ -363,6 +363,37 @@ class BilibiliTest(unittest.TestCase):
                                side_effect=AssertionError("没期数不该查站上页面")):
             self.assertEqual("", cn.find_bilibili(cn.CHARTS["utau"], 0))
 
+    def test_prefers_the_full_chart_over_the_original_only_chart(self):
+        """#66（2026-12-04）：`週刊UTAU原创排行 #66` 和 `週刊UTAU Ranking #66` 都带期数。
+
+        前者是 10 分钟的原创曲榜（`BV1hx411T75y`），后者才是 26:43 的整期榜单
+        （`BV1ne411s74o`）。以前「第一条带 UTAU + 期数的」直接返回，配错了片。
+        """
+        items = [
+            {"bvid": "BV1hx411T75y", "title": "週刊<em>UTAU</em>原创排行 #<em>66</em>",
+             "duration": "10:00", "description": "只收原创曲"},
+            {"bvid": "BV1ne411s74o", "title": "週刊<em>UTAU</em> <em>Ranking</em> #<em>66</em>",
+             "duration": "26:43", "description": "sm9739939 のランキング"},
+        ]
+        with mock.patch("utils.producer_template.bilibili_search_items", return_value=items):
+            self.assertEqual("BV1ne411s74o", cn._search_bilibili("週刊UTAU Ranking #66", 66))
+
+    def test_short_videos_lose_to_the_full_chart(self):
+        items = [
+            {"bvid": "BV1short", "title": "週刊<em>UTAU</em>ランキング #66 ダイジェスト",
+             "duration": "3:00"},
+            {"bvid": "BV1full", "title": "週刊<em>UTAU</em>ランキング #66",
+             "duration": "1:02:03"},
+        ]
+        with mock.patch("utils.producer_template.bilibili_search_items", return_value=items):
+            self.assertEqual("BV1full", cn._search_bilibili("週刊UTAUランキング #66", 66))
+
+    def test_single_plausible_candidate_still_wins(self):
+        items = [{"bvid": "BV1only", "title": "週刊<em>UTAU</em> #<em>66</em>",
+                  "duration": "26:43"}]
+        with mock.patch("utils.producer_template.bilibili_search_items", return_value=items):
+            self.assertEqual("BV1only", cn._search_bilibili("週刊UTAU Ranking #66", 66))
+
 
 class CoverTest(unittest.TestCase):
     """「翻唱」判断：只看 n 站的标题 / tag / 简介（用户 2026-11-16 的要求）。"""

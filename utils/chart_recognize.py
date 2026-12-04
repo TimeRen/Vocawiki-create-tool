@@ -57,9 +57,10 @@ PROMPT = """\
    只有纯片头 / 纯片尾 / 广告 / 下期预告这类**没有名次也没有曲名**的画面才跳过。
 3. 「标签」＝卡片上除了名次数字之外的**那行小字**，照抄原文，例如：
    `ピックアップ曲`（粉色带）、`T O P I C`（绿色带）、`番外ランキング3位`、
-   `新音源`、`ヒストリー2位`、`オープニング曲`、`エンディング曲`。没有这行小字就写 null。
+   `MMD杯1位`、`新音源`、`ヒストリー2位`、`オープニング曲`、`エンディング曲`。没有这行小字就写 null。
    **不要自己判断颜色，也不要自己起名字，只照抄你看到的那行字。**
-4. 「本周」是名次数字。卡片写「番外ランキング3位」时，「本周」照写 3（程序会按「标签」归到番外榜）。
+4. 「本周」是名次数字。卡片写「番外ランキング3位」时，「本周」照写 3（程序会按「标签」归到番外榜）；
+   卡片写「MMD杯1位」时「本周」照写 1（程序归到 MMD 杯那一节）。
    名次是 `OP` / `ED` / `PICKUP` 这类非数字时照抄原词。
 5. 「角标」只在卡片上确实有角标时填，只填 PICKUP / TOPIC / 上周冠军 三者之一，没有就 null；
    拿不准就写 null，程序会按「标签」再判断一次。
@@ -81,8 +82,8 @@ PROMPT = """\
     （只写数字，`×0.94` 写 0.94、`×20` 写 20）。**这是画面上的原文，绝不能自己算。**
 11. 同一个名次在多张图里都出现时，合并成一条（信息最全的那条）。
 12. 一张图里可能出现多行（末尾常有整页排名表），也可能只有一行的一部分 —— 看到什么抄什么。
-13. 整批图都属于同一段（例如全在番外榜）时，顶层的 `section` 写 `"番外"` / `"history"` /
-    `"新音源"`；主榜写 null。每行的「标签」仍然要照抄。
+13. 整批图都属于同一段（例如全在番外榜 / MMD 杯）时，顶层的 `section` 写 `"番外"` /
+    `"MMD杯"` / `"history"` / `"新音源"`；主榜写 null。每行的「标签」仍然要照抄。
 14. **名次只抄卡片上真正印出来的大号码**：`ピックアップ曲` / `TOPIC` 卡片上没有名次数字时，
     「本周」写 null，**绝对不要按出场顺序自己编号**（以前这么编号，把番外 1～4 位顶成了
     主榜 1～4 位）。
@@ -94,9 +95,9 @@ RETRY_PROMPT = """\
 这些图是《{title}》（{label}第{index}期）周刊视频里的帧。
 
 **上一轮这些图一行都没抄出来。请再看一次：只要画面里有名次（或加场榜单的编号）和曲名，就必须抄。**
-番外榜、ピックアップ曲、TOPIC、新音源、ヒストリー 这些**都不是片头片尾，必须抄**，
-并且把卡片上那行小字照抄到「标签」里（例如 `番外ランキング2位`、`ピックアップ曲`、`新音源`、
-`ヒストリー1位`）。
+番外榜、MMD 杯、ピックアップ曲、TOPIC、新音源、ヒストリー 这些**都不是片头片尾，必须抄**，
+并且把卡片上那行小字照抄到「标签」里（例如 `番外ランキング2位`、`MMD杯1位`、`ピックアップ曲`、
+`新音源`、`ヒストリー1位`）。
 
 输出 JSON：{{"section": null, "rows": [{{"标签": null, "本周": 1, "曲名": "曲名原文",
 "P主": null, "歌姬": null, "角标": null, "得点": null, "再生": null}}]}}
@@ -169,12 +170,16 @@ COLUMN_ORDER = ("本周", "曲名", "P主", "歌姬", "得点", "再生", "评�
 # 小节：空字符串＝主榜，`番外`＝加场榜单
 SECTION_MAIN = ""
 SECTION_EXTRA = "番外"
+# 用户 2026-12-04（#66）：第 66 期起 `MMD杯` 是独立一节（`MMD杯1位` …），不再并进番外。
+# 条目里排在番外之后、行带 TOPIC 绿角标（站点先例《周刊UTAU排行榜199》）。
+SECTION_MMD = "MMD杯"
 # 下面两个常量只为兼容旧缓存 / 旧数据保留：HISTORY・OP・ED 现在用**角标**表示
 # （用户 2026-11-17：《周刊UTAU排行榜54》里 HISTORY 就是 `|bottom-column = H I S T O R Y` 的普通行）。
 SECTION_HISTORY = "history"
 SECTION_NEW = "新音源"
 SECTION_OP_ED = "op-ed"
-SECTION_ORDER = (SECTION_MAIN, SECTION_EXTRA, SECTION_HISTORY, SECTION_NEW, SECTION_OP_ED)
+SECTION_ORDER = (SECTION_MAIN, SECTION_EXTRA, SECTION_MMD, SECTION_HISTORY, SECTION_NEW,
+                 SECTION_OP_ED)
 # 只有「新音源」段不算榜单（HISTORY / OP / ED 现在要写进条目，见 `chart_playlist.label_of`）
 NON_CHART_SECTIONS = (SECTION_NEW,)
 # 角标名（画面上是粉 / 绿底的两种点名曲）
@@ -185,6 +190,9 @@ SECTION_ALIASES = {
     "本期": SECTION_MAIN, "ランキング": SECTION_MAIN, "ranking": SECTION_MAIN,
     "番外": SECTION_EXTRA, "番外榜": SECTION_EXTRA, "番外編": SECTION_EXTRA,
     "utau番外榜": SECTION_EXTRA, "extra": SECTION_EXTRA, "bonus": SECTION_EXTRA,
+    # MMD杯：用户 2026-12-04（#66），第 66 期起独立成节（`MMD杯1位`）
+    "mmd杯": SECTION_MMD, "mmd": SECTION_MMD, "ｍｍｄ杯": SECTION_MMD,
+    "mmd杯本選": SECTION_MMD, "mmd杯本选": SECTION_MMD,
     # HISTORY / OP / ED 用角标表示，所以画面里的小节一律归到主榜（顺序由 `sort_rows` 排）
     "history": SECTION_MAIN, "历史": SECTION_MAIN, "今週のhistory": SECTION_MAIN,
     "この曲のhistory": SECTION_MAIN, "往期回顾": SECTION_MAIN,
@@ -314,6 +322,9 @@ def normalize_section(value: object) -> str:
     lowered = key.lower()
     if "番外" in lowered:
         return SECTION_EXTRA
+    # 用户 2026-12-04（#66）：`MMD杯1位` / `第4回MMD杯本選` 是独立一节
+    if "mmd" in lowered or "ｍｍｄ" in lowered:
+        return SECTION_MMD
     if "新音源" in lowered:
         return SECTION_NEW
     # HISTORY / OP / ED 现在用角标表示（见 BADGE_ALIASES），小节一律当主榜
@@ -359,7 +370,7 @@ def parse_label(value: object) -> dict:
     match = LABEL_RANK_RE.search(text)
     if match:
         found["rank"] = str(int(match.group(1)))
-    elif section in (SECTION_MAIN, SECTION_EXTRA) and text.isdigit():
+    elif section in (SECTION_MAIN, SECTION_EXTRA, SECTION_MMD) and text.isdigit():
         found["rank"] = str(int(text))
     return found
 
@@ -371,10 +382,13 @@ def apply_label(row: dict) -> dict:
         return row
     if info.get("section") and info["section"] != SECTION_MAIN:
         row["小节"] = info["section"]
-        if info["section"] != SECTION_EXTRA:
+        if info["section"] == SECTION_MMD:
+            # MMD 杯的行带 TOPIC 绿角标（站点先例），别被下面「新音源段角标没意义」清掉
+            row.setdefault("角标", TOPIC)
+        elif info["section"] != SECTION_EXTRA:
             row.pop("角标", None)                 # 新音源段的角标没有意义
-    if info.get("section") == SECTION_EXTRA and info.get("rank"):
-        # 番外的名次以标签为准（卡片上写的就是「番外ランキングN位」）
+    if info.get("section") in (SECTION_EXTRA, SECTION_MMD) and info.get("rank"):
+        # 番外 / MMD 杯的名次以标签为准（卡片上写的就是「番外ランキングN位」「MMD杯N位」）
         row["本周"] = info["rank"]
     if info.get("badge"):
         row["角标"] = info["badge"]
@@ -561,7 +575,7 @@ def _rank_number(row: dict) -> Optional[float]:
 
 
 def _group_of(row: dict) -> int:
-    """条目里的先后：OP → 主榜 → HISTORY → ED → 番外（用户 2026-11-17，同 #54 / #55）。"""
+    """条目里的先后：OP → 主榜 → HISTORY → ED → 番外 → MMD杯（用户 2026-11-17 / 2026-12-04）。"""
     badge = str(row.get("角标") or "").strip().upper()
     rank = str(row.get("本周") or "").strip().upper()
     if badge == "OP" or rank == "OP":
@@ -570,8 +584,11 @@ def _group_of(row: dict) -> int:
         return 2
     if badge == "ED" or rank == "ED":
         return 3
-    if str(row.get("小节") or "").strip() == SECTION_EXTRA:
+    section = str(row.get("小节") or "").strip()
+    if section == SECTION_EXTRA:
         return 4
+    if section == SECTION_MMD:
+        return 5
     return 1
 
 
@@ -677,8 +694,8 @@ def drop_non_chart(rows: Sequence[dict], keep_candidates: bool = False) -> List[
 
 
 # 日志里给人看的段名
-NAME_OF_SECTION = {SECTION_MAIN: "主榜", SECTION_EXTRA: "番外榜", SECTION_HISTORY: "History",
-                   SECTION_NEW: "新音源", SECTION_OP_ED: "OP/ED"}
+NAME_OF_SECTION = {SECTION_MAIN: "主榜", SECTION_EXTRA: "番外榜", SECTION_MMD: "MMD杯",
+                   SECTION_HISTORY: "History", SECTION_NEW: "新音源", SECTION_OP_ED: "OP/ED"}
 
 
 def keep_pickup(row: dict) -> bool:
@@ -1891,8 +1908,8 @@ def audit_rows(rows: List[dict], table: Optional[Dict[str, dict]] = None,
         if text not in note:
             row["备注"] = f"{note}；{text}" if note else text
 
-    # 1. 单调性（主榜 / 番外各段；TOPIC 的卡片数字不是名次，不参与）
-    for section in (SECTION_MAIN, SECTION_EXTRA):
+    # 1. 单调性（主榜 / 番外 / MMD 杯各段；TOPIC 的卡片数字不是名次，不参与）
+    for section in (SECTION_MAIN, SECTION_EXTRA, SECTION_MMD):
         sequence = sorted(
             (row for row in rows or []
              if str(row.get("小节") or "").strip() == section
@@ -2684,8 +2701,8 @@ def skeleton_rows(items: Sequence[dict], main_limit: int = 0) -> List[dict]:
         elif item.get("badge") == chart_playlist.HISTORY:
             history_seen += 1                          # 只写「ヒストリー」时按顺序补号
             row["本周"] = str(history_seen)
-        if item.get("section") == chart_playlist.EXTRA:
-            row["小节"] = chart_playlist.EXTRA
+        if item.get("section") in (chart_playlist.EXTRA, chart_playlist.MMD):
+            row["小节"] = item["section"]
         if item.get("badge"):
             row["角标"] = str(item["badge"])
         elif item.get("candidate") == chart_playlist.TOPIC:
@@ -2944,7 +2961,9 @@ def _ambiguous_ranks(items: Sequence[dict]) -> set:
             number = int(item.get("rank"))
         except (TypeError, ValueError):
             continue
-        if str(item.get("section") or "").strip() == SECTION_EXTRA:
+        section = str(item.get("section") or "").strip()
+        if section in (SECTION_EXTRA, SECTION_MMD):
+            # 用户 2026-12-04（#66）：MMD 杯的 1..N 也会和主榜撞号，一律不能猜
             extra.add(number)
         elif not str(item.get("badge") or "").strip() and item.get("candidate") != TOPIC:
             main.add(number)
@@ -2994,6 +3013,11 @@ def _ocr_item_for(row: dict, card: dict, names: Sequence[str], items: Sequence[d
         extra = [item for item in items or [] if item.get("section") == SECTION_EXTRA]
         return by_rank.get((SECTION_EXTRA, number)) \
             or chart_playlist.match_item(list(names), extra)
+    if section == SECTION_MMD:
+        # 用户 2026-12-04（#66）：MMD 杯的卡只在 MMD 条目里找（同样绝不退回主榜）
+        mmd = [item for item in items or [] if item.get("section") == SECTION_MMD]
+        return by_rank.get((SECTION_MMD, number)) \
+            or chart_playlist.match_item(list(names), mmd)
     if badge:
         # 角标只说明是哪一段（PICKUP / HISTORY / OP / ED）：段内还要按曲名找，
         # 不能「遇到第一条同角标的就返回」（以前 PICKUP 5 张卡永远配到第 1 条）。
@@ -3241,10 +3265,12 @@ def _row_from_group(group: dict, items: Sequence[dict],
     row["曲名"] = str(item.get("title") or item.get("raw_title") or "")
     if item.get("candidate") == TOPIC and not str(row.get("角标") or "").strip():
         row["角标"] = TOPIC
-    # 小字已经说了这是番外 / ヒストリー / PICKUP：直接按小字定段，别让它抢主榜的名次
+    # 小字已经说了这是番外 / MMD 杯 / ヒストリー / PICKUP：直接按小字定段，别让它抢主榜的名次
     section = str(item.get("section") or "").strip()
     if section == SECTION_EXTRA:
         row["小节"] = SECTION_EXTRA
+    elif section == SECTION_MMD:
+        row["小节"] = SECTION_MMD
     return row
 
 
@@ -3462,7 +3488,7 @@ def _match_row(rows: Sequence[dict], title: str) -> Optional[dict]:
     best: Optional[dict] = None
     best_score = 0.0
     for row in rows or []:
-        if str(row.get("小节") or "").strip() not in (SECTION_MAIN, SECTION_EXTRA):
+        if str(row.get("小节") or "").strip() not in (SECTION_MAIN, SECTION_EXTRA, SECTION_MMD):
             continue
         other = title_match_key(core_title(str(row.get("曲名") or "")))
         if not other:
@@ -3736,7 +3762,8 @@ __all__ = ["recognize", "skeleton_rows", "parse_reply", "parse_payload", "normal
            "RETRY_PROMPT", "BADGE_PROMPT", "COLUMN_ORDER", "missing_ranks", "expected_gaps",
            "drop_non_chart", "trim_main", "keep_pickup", "parse_label", "apply_label",
            "normalize_section", "normalize_badge", "NAME_OF_SECTION", "NON_CHART_SECTIONS",
-           "SECTION_MAIN", "SECTION_EXTRA", "SECTION_HISTORY", "SECTION_NEW", "SECTION_OP_ED",
+           "SECTION_MAIN", "SECTION_EXTRA", "SECTION_MMD", "SECTION_HISTORY", "SECTION_NEW",
+           "SECTION_OP_ED",
            "SECTION_ORDER", "BADGE_ALIASES", "FRAME_KEY", "TOPIC_WINDOW", "BACKFILL_BUDGET",
            "BACKFILL_PROMPT", "build_backfill_prompt", "clean_last_rank",
            "TABLE_PROMPT", "verify_row", "expected_score", "repair_row", "repair_numbers",

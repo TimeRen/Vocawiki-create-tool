@@ -1228,5 +1228,52 @@ class CardTriplesTest(unittest.TestCase):
         self.assertEqual(10, len(cr._card_triples(frames, budget=10)))
 
 
+class MmdSectionTest(unittest.TestCase):
+    """#66（2026-12-04）：MMD 杯是独立小节，排在番外榜之后、名次从 1 重新开始。"""
+
+    ITEMS = [
+        {"video_id": "sm2", "title": "主榜一", "raw_title": "主榜一", "section": "",
+         "rank": 1, "badge": "", "candidate": ""},
+        {"video_id": "sm4", "title": "番外一", "raw_title": "番外一", "section": "番外",
+         "rank": 1, "badge": "", "candidate": ""},
+        {"video_id": "sm5", "title": "MMD一", "raw_title": "MMD一", "section": "MMD杯",
+         "rank": 1, "badge": "", "candidate": ""},
+    ]
+
+    def test_section_and_label_are_recognized(self):
+        self.assertEqual(cr.SECTION_MMD, cr.normalize_section("MMD杯"))
+        self.assertEqual(cr.SECTION_MMD, cr.normalize_section("ＭＭＤ杯"))
+        self.assertEqual(cr.SECTION_MMD, cr.normalize_section("第4回MMD杯本選"))
+        info = cr.parse_label("MMD杯2位")
+        self.assertEqual(cr.SECTION_MMD, info.get("section"))
+        self.assertEqual("2", info.get("rank"))
+        self.assertIsNone(info.get("badge"))      # 绿角标由 apply_label 补（见下一个用例）
+
+    def test_label_writes_section_badge_and_rank(self):
+        row = {"标签": "【第4回MMD杯本選】MMD杯3位"}
+        cr.apply_label(row)
+        self.assertEqual(cr.SECTION_MMD, row.get("小节"))
+        self.assertEqual(cr.TOPIC, row.get("角标"))
+        self.assertEqual("3", row.get("本周"))
+
+    def test_skeleton_rows_keep_the_mmd_section(self):
+        rows = cr.skeleton_rows(self.ITEMS, 20)
+        by_id = {row.get("id"): row for row in rows}
+        self.assertEqual(cr.SECTION_MMD, by_id["sm5"].get("小节"))
+        self.assertEqual("1", by_id["sm5"].get("本周"))
+
+    def test_sort_puts_mmd_after_the_extra_section(self):
+        rows = [{"本周": "1", "小节": "MMD杯", "曲名": "MMD一"},
+                {"本周": "1", "曲名": "主榜一"},
+                {"本周": "1", "小节": "番外", "曲名": "番外一"}]
+        self.assertEqual(["", "番外", "MMD杯"],
+                         [row.get("小节", "") for row in cr.sort_rows(rows)])
+
+    def test_missing_ranks_are_checked_per_mmd_section(self):
+        self.assertEqual({"MMD杯": [2]},
+                         cr.missing_ranks([{"本周": "1", "小节": "MMD杯"},
+                                           {"本周": "3", "小节": "MMD杯"}]))
+
+
 if __name__ == "__main__":
     unittest.main()

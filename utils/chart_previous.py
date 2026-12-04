@@ -15,14 +15,16 @@ import re
 from typing import Callable, Dict, Optional
 
 from utils import wiki_api
+from utils.string import title_match_key
 
 # 一行 = 一个 `{{VOCALOID_&_UTAU_Ranking/bricks … }}`
 BRICK_RE = re.compile(r"\{\{\s*VOCALOID_&_UTAU_Ranking/bricks(.*?)\n\s*\}\}", re.S)
 ID_RE = re.compile(r"\|\s*id\s*=\s*([^\n|}]+)")
 RANK_RE = re.compile(r"\|\s*本周\s*=\s*([^\n|}]+)")
 SECTION_RE = re.compile(r"\|\s*小节\s*=\s*([^\n|}]+)")
+TITLE_RE = re.compile(r"\|\s*曲名\s*=\s*([^\n|}]+)")
 
-_CACHE: Dict[str, Dict[str, Dict[str, str]]] = {}
+_CACHE: Dict[str, Dict[str, object]] = {}
 
 
 def issue_title(spec, index: int) -> str:
@@ -60,27 +62,61 @@ def parse_ranks(text: str) -> Dict[str, Dict[str, str]]:
     return table
 
 
+def parse_titles(text: str) -> Dict[str, str]:
+    """条目 wikitext → `{纯数字编号: 曲名}`（补 `上周` 时按标题兜底认曲用）。
+
+    2026-12-04 查 #66：上一期条目里只有 3 行能按 `|id` 对上（很多行的 `|id` 是后来
+    才补的、或前后两期写法不同），但曲名基本都对得上，所以再留一张标题表兜底。
+    """
+    table: Dict[str, str] = {}
+    for match in BRICK_RE.finditer(str(text or "")):
+        block = match.group(1)
+        ident = ID_RE.search(block)
+        title = TITLE_RE.search(block)
+        if not ident or not title:
+            continue
+        key = video_key(ident.group(1))
+        name = str(title.group(1)).strip()
+        if key and name:
+            table[key] = name
+    return table
+
+
 def previous_ranks(spec, index: int, fetch: Optional[Callable[[str], str]] = None
                    ) -> Dict[str, Dict[str, str]]:
     """读上一期条目 → 编号到名次的表（同一次运行只读一遍；读不到返回 `{}`）。"""
+    return dict(_read_page(spec, index, fetch).get("ranks") or {})
+
+
+def previous_titles(spec, index: int, fetch: Optional[Callable[[str], str]] = None
+                    ) -> Dict[str, str]:
+    """读上一期条目 → 编号到曲名的表（和 `previous_ranks` 共用一次请求）。"""
+    return dict(_read_page(spec, index, fetch).get("titles") or {})
+
+
+def _read_page(spec, index: int, fetch: Optional[Callable[[str], str]] = None
+               ) -> Dict[str, object]:
     title = issue_title(spec, index)
     if not title:
         return {}
-    if title in _CACHE:
-        return _CACHE[title]
+    cached = _CACHE.get(title)
+    if cached is not None:
+        return cached
     reader = fetch or _fetch_text
     try:
         text = reader(title) or ""
     except Exception as error:                   # noqa: BLE001 - 上一期没写好也不该中断
         logging.info("读上一期「%s」失败：%s", title, error)
         text = ""
-    table = parse_ranks(text) if text else {}
-    if table:
-        logging.info("榜单：从「%s」读到%d首曲子的上期名次", title, len(table))
+    ranks = parse_ranks(text) if text else {}
+    if ranks:
+        logging.info("榜单：从「%s」读到%d首曲子的上期名次", title, len(ranks))
     else:
         logging.info("榜单：没读到上一期「%s」的名次表", title)
-    _CACHE[title] = table
-    return table
+    record: Dict[str, object] = {"ranks": ranks,
+                                 "titles": parse_titles(text) if text else {}}
+    _CACHE[title] = record
+    return record
 
 
 def _fetch_text(title: str) -> str:
@@ -95,19 +131,34 @@ def forget(title: str = "") -> None:
         _CACHE.clear()
 
 
-def apply_last_rank(rows, table: Dict[str, Dict[str, str]]) -> int:
-    """给还空着 `last` 的行补上上一期的名次 → 补了几行（同小节优先、跨小节兜底）。"""
+def apply_last_rank(rows, table: Dict[str, Dict[str, str]], titles: Optional[Dict[str, str]] = None,
+                    ) -> int:
+    """给还空着 `last` 的行补上上一期的名次 → 补了几行。
+
+    先按 `|id` 对（同小节优先、跨小节兜底）；对不上的再用**曲名**认（2026-12-04 #66：
+    `|id` 只对得上 3 行，曲名基本都对得上）。**MMD 杯不算主榜的「上周」**，只按同名小节找。
+    """
     if not table:
         return 0
+    by_title: Dict[str, Dict[str, str]] = {}
+    for key, title in (titles or {}).items():
+        normalized = title_match_key(title)
+        ranks = table.get(key)
+        if normalized and ranks:
+            by_title.setdefault(normalized, ranks)
     filled = 0
     for row in rows or []:
         if str(getattr(row, "last", "") or "").strip():
             continue
-        key = video_key(getattr(row, "video_id", ""))
-        ranks = table.get(key)
+        section = str(getattr(row, "section", "") or "").strip()
+        if section == "MMD杯":
+            continue
+        ranks = table.get(video_key(getattr(row, "video_id", "")))
+        if not ranks:
+            name = title_match_key(getattr(row, "title", ""))
+            ranks = by_title.get(name) if name else None
         if not ranks:
             continue
-        section = str(getattr(row, "section", "") or "").strip()
         value = ranks.get(section) or ranks.get("")
         if not value:
             value = next((item for item in ranks.values() if item), "")
@@ -118,5 +169,5 @@ def apply_last_rank(rows, table: Dict[str, Dict[str, str]]) -> int:
     return filled
 
 
-__all__ = ["issue_title", "video_key", "parse_ranks", "previous_ranks", "apply_last_rank",
-           "forget"]
+__all__ = ["issue_title", "video_key", "parse_ranks", "parse_titles", "previous_ranks",
+           "previous_titles", "apply_last_rank", "forget"]

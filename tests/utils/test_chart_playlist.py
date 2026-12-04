@@ -504,5 +504,66 @@ class CandidateTitleTest(unittest.TestCase):
         self.assertEqual(cp.TOPIC, items[0]["candidate"])
 
 
+class MmdCupTest(unittest.TestCase):
+    """#66（2026-12-04）：第 4 回 MMD 杯是**独立的节**，6 条整段被丢掉过。
+
+    站上《周刊UTAU排行榜65》的 blog 把 MMD 杯并进番外连续编号，#66 改成独立标签
+    `MMD杯1位`…`MMD杯6位`；`label_of` 认不出就把它们记成「主榜、没名次」，最后整段消失。
+    """
+
+    def test_mmd_labels_are_recognized(self):
+        for label, rank in (("MMD杯1位", 1), ("ＭＭＤ杯6位", 6), ("MMD杯 12位", 12),
+                            ("第4回MMD杯1位", 1), ("【第4回MMD杯本選】MMD杯3位", 3)):
+            info = cp.label_of(label)
+            self.assertEqual(cp.MMD, info.get("section"), label)
+            self.assertEqual(cp.TOPIC, info.get("badge"), label)
+            self.assertEqual(rank, info.get("rank"), label)
+
+    def test_mmd_does_not_shadow_the_extra_section(self):
+        self.assertEqual(cp.EXTRA, cp.label_of("番外1位")["section"])
+        self.assertIsNone(cp.label_of("第4回MMD杯")["rank"])   # 只有届数，没有名次
+
+    def test_mmd_items_are_not_main_chart_items(self):
+        self.assertFalse(cp._is_main_item(cp.label_of("MMD杯1位")))
+
+    def test_align_keeps_mmd_rows_with_badge(self):
+        items = [item("sm9689611", "【第4回MMD杯本選】仮面ライダーデフォ子", cp.MMD, 1,
+                      cp.TOPIC),
+                 item("sm9688608", "【第4回MMD杯本選】ほめ春香 超陰乱", cp.MMD, 2, cp.TOPIC)]
+        rows = [{"本周": "1", "曲名": "仮面ライダーデフォ子", "小节": "MMD杯"},
+                {"本周": "2", "曲名": "ほめ春香 超陰乱", "小节": "MMD杯"}]
+        merged, _stat = cp.align(rows, items)
+        by_id = {row["id"]: row for row in merged}
+        self.assertEqual(cp.MMD, by_id["sm9689611"]["小节"])
+        self.assertEqual(cp.TOPIC, by_id["sm9689611"]["角标"])
+        self.assertEqual("1", by_id["sm9689611"]["本周"])
+        self.assertEqual("2", by_id["sm9688608"]["本周"])
+        self.assertEqual(cp.MMD, cp._row_group({"小节": "MMD杯"}))
+
+    def test_mmd_duplicate_cards_merge_into_one_row(self):
+        """同一张 MMD 卡被读出两个标题时：数字并进已配上的那行，不追加重复行（#66 复盘）。"""
+        items = [item("sm9688608", "【第4回MMD杯本選】ほめ春香 超陰乱", cp.MMD, 2, cp.TOPIC)]
+        rows = [{"本周": "2", "曲名": "ほめ春香 超陰乱", "小节": "MMD杯"},
+                {"本周": "2", "曲名": "ほめ春香 超険乱", "小节": "MMD杯",
+                 "得点": 30912, "再生": 17885, "评论": 987, "收藏": 605}]
+        merged, _stat = cp.align(rows, items)
+        self.assertEqual(1, len(merged))
+        row = merged[0]
+        self.assertEqual("【第4回MMD杯本選】ほめ春香 超陰乱", row["曲名"])  # 曲名以播放列表为准
+        self.assertEqual(30912, row["得点"])                 # 另一张卡的号码补进来
+        self.assertEqual("2", row["本周"])
+
+    def test_mmd_leftover_cards_are_dropped_not_kept_as_topic(self):
+        """MMD 段的剩余行带 TOPIC 角标，不能被当成「额外 TOPIC 曲」补成重复行。"""
+        items = [item("sm9689611", "【第4回MMD杯本選】仮面ライダーデフォ子", cp.MMD, 1, cp.TOPIC)]
+        rows = [{"本周": "1", "曲名": "仮面ライダーデフォ子", "小节": "MMD杯",
+                 "得点": 31874, "再生": 17334},
+                {"本周": "1", "曲名": "仮面ライダーデフォフォ", "小节": "MMD杯", "角标": cp.TOPIC}]
+        merged, stat = cp.align(rows, items)
+        self.assertEqual(1, len(merged))
+        self.assertEqual([], stat["kept_topic"])
+        self.assertEqual(31874, merged[0]["得点"])     # 补空字段时原值类型保留
+
+
 if __name__ == "__main__":
     unittest.main()

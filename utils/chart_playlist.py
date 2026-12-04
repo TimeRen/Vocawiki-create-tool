@@ -44,6 +44,10 @@ MATCH_MIN = 0.6
 
 MAIN = ""
 EXTRA = "番外"
+# 2026-12-04（#66）：第 66 期起，影片把「MMD杯」的获奖曲单独列一节（`MMD杯1位` …），
+# 不再像 #64 / #65 那样并进番外连续编号。以前 `label_of()` 不认识这个标签，整段 6 条
+# 条目保持「主榜、名次 None」然后被丢得干干净净（条目里连 MMD 小节都没有）。
+MMD = "MMD杯"
 PICKUP = "PICKUP"
 TOPIC = "TOPIC"
 HISTORY = "HISTORY"
@@ -85,6 +89,15 @@ def label_of(text: str) -> Dict[str, object]:
     if "番外" in plain:
         match = re.search(r"(\d{1,3})\s*位", plain)
         return {"section": EXTRA, "rank": int(match.group(1)) if match else None}
+    # 用户 2026-12-04（#66）：`MMD杯1位` / `ＭＭＤ杯1位` / `第4回MMD杯1位` 是独立一段，
+    # 段名 `MMD杯`、行带 TOPIC 绿角标（站点先例见《周刊UTAU排行榜199》的
+    # `=== TOPIC(第9回MMD杯) ===`）。名次取「杯」后面的数字，前面的「第N回」是活动届数。
+    mmd = plain.upper().replace("Ｍ", "M").replace("Ｄ", "D")
+    if "MMD" in mmd and "杯" in mmd:
+        tail = re.sub(r"第\s*\d{1,3}\s*回", "", mmd)
+        match = re.search(r"杯\s*(\d{1,3})", tail)
+        return {"section": MMD, "badge": TOPIC,
+                "rank": int(match.group(1)) if match else None}
     if "ヒストリー" in plain or "history" in plain.lower():
         match = re.search(r"(\d{1,3})\s*位", plain)
         return {"section": MAIN, "badge": HISTORY,
@@ -268,11 +281,45 @@ def fetch_playlist_ex(description: str) -> Tuple[List[dict], str]:
         reason = f"播放列表页只解析出{len(items)}条"
         logging.warning("%s（%s），当作没解析到", reason, url)
         return [], reason
-    logging.info("播放列表：共%d条（主榜%d / ピックアップ%d / 番外%d / 新音源%d）", len(items),
-                 sum(1 for item in items if item["section"] == MAIN and item.get("rank")),
-                 sum(1 for item in items if item.get("badge") == PICKUP),
-                 sum(1 for item in items if item["section"] == EXTRA),
-                 sum(1 for item in items if item.get("candidate") == TOPIC))
+    counts = {"main": 0, "pickup": 0, "extra": 0, "topic": 0, "history": 0,
+              "mmd": 0, "sequence": 0, "unknown": 0}
+    for item in items:
+        badge = str(item.get("badge") or "").strip().upper()
+        if item.get("section") == EXTRA:
+            counts["extra"] += 1
+        elif item.get("section") == MMD:
+            counts["mmd"] += 1
+        elif item.get("candidate") == TOPIC:
+            counts["topic"] += 1
+        elif badge == PICKUP:
+            counts["pickup"] += 1
+        elif badge == HISTORY:
+            counts["history"] += 1
+        elif badge in (OP, ED):
+            counts["sequence"] += 1
+        elif item.get("section") == MAIN and rank_number(item.get("rank")) is not None:
+            counts["main"] += 1
+        elif item.get("section") == DROP:
+            continue
+        else:
+            # 用户 2026-12-04（#66）：标签解析不出来时以前只是「不计数」，
+            # 条目被静默丢掉；这里至少把数量报出来，日志/界面能看出这期不全。
+            counts["unknown"] += 1
+    parts = [f"共{len(items)}条"]
+    for key, label in (("main", "主榜"), ("pickup", "ピックアップ"), ("extra", "番外"),
+                       ("mmd", "MMD杯"), ("topic", "新音源"), ("history", "HISTORY"),
+                       ("sequence", "OP·ED"), ("unknown", "未分类")):
+        if counts[key]:
+            parts.append(f"{label}{counts[key]}")
+    logging.info("播放列表：%s", " / ".join(parts))
+    if counts["unknown"]:
+        logging.warning("播放列表：%d条标签没认出来（段/名次都没解析到），这些条目可能不会进条目：%s",
+                        counts["unknown"],
+                        "、".join(str(item.get("title") or item.get("raw_title") or "")
+                                  for item in items
+                                  if not item.get("rank") and not item.get("badge")
+                                  and not item.get("candidate")
+                                  and item.get("section") == MAIN))
     return items, ""
 
 
@@ -462,8 +509,8 @@ def _pair_score(item: dict, row: dict) -> float:
 
 
 def _is_main_item(item: dict) -> bool:
-    """主榜条目：不是番外、没有 PICKUP/TOPIC/HISTORY/OP/ED 角标、且有名次数字。"""
-    if item.get("section") == EXTRA:
+    """主榜条目：不是番外 / MMD杯、没有 PICKUP/TOPIC/HISTORY/OP/ED 角标、且有名次数字。"""
+    if item.get("section") in (EXTRA, MMD):
         return False
     if str(item.get("badge") or "").strip():
         return False
@@ -520,6 +567,18 @@ def _row_section(row: dict) -> str:
     return str(row.get("小节") or "").strip()
 
 
+def _item_album(item: dict) -> str:
+    """条目属于哪个「榜内小节」：主榜 / 番外 / MMD杯（其它非主榜段也按段名算）。"""
+    section = str(item.get("section") or "").strip()
+    return section or MAIN
+
+
+def _row_album(row: dict) -> str:
+    """行属于哪个「榜内小节」：`小节` 空＝主榜，其余按 `小节` 原文（番外 / MMD杯 …）。"""
+    section = _row_section(row)
+    return section if section and section != "主榜" else MAIN
+
+
 def _row_is_main_section(row: dict) -> bool:
     """这一行是主榜的行吗：`小节` 空或写「主榜」才算（番外等一律不算）。"""
     return _row_section(row) in ("", "主榜")
@@ -536,7 +595,7 @@ def _row_foreign_badge(row: dict) -> bool:
 
 
 def _row_group(row: dict) -> Optional[str]:
-    """一行自己写着的段提示（`小节` / `角标`）→ `"extra"` 等；没写返回 None。"""
+    """一行自己写着的段提示（`小节` / `角标`）→ `"extra"` / `"MMD杯"` 等；没写返回 None。"""
     section = _row_section(row)
     if section and section != "主榜":
         return "extra" if section == EXTRA else section
@@ -556,6 +615,8 @@ def _group_key(item: dict) -> str:
         return ""
     if item.get("section") == EXTRA:
         return "extra"
+    if item.get("section") == MMD:
+        return MMD
     if item.get("candidate") == TOPIC:
         return "topic"
     badge = str(item.get("badge") or "").strip()
@@ -813,7 +874,7 @@ def assign(items: Sequence[dict], rows: Sequence[dict],
             continue
         item = playlist[index]
         want = rank_number(item.get("rank"))
-        item_extra = item.get("section") == EXTRA
+        item_album = _item_album(item)
         key = _title_key(item.get("title") or item.get("raw_title") or "")
         primary = targets[0]
         # 用户 2026-12-03（#65）：主卡数字已经读全时还去并「第二张卡」，会把整页表的行
@@ -824,7 +885,7 @@ def assign(items: Sequence[dict], rows: Sequence[dict],
         for row in ocr_rows:
             if id(row) in taken:
                 continue
-            if (_row_section(row) == EXTRA) != item_extra:
+            if _row_album(row) != item_album:
                 continue                       # 跨段：不是同一张榜的卡
             other = _title_key(row.get("曲名") or "")
             if _score_of(key, other) < 0.8:
@@ -919,6 +980,14 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
                 # 会让这张卡带上绿边 / 粉边（用户 2026-11-19 的 #61 番外第 4 名就是这样）。
                 stat["badges_cleared"] = int(stat["badges_cleared"]) + 1  # type: ignore[call-overload]
                 row.pop("角标", None)
+        elif item.get("section") == MMD:
+            # 用户 2026-12-04（#66）：MMD杯在影片里是番外之后独立的一节，行带 TOPIC 绿角标
+            # （站点先例：`=== TOPIC(第9回MMD杯) ===` 段里的行写 `color=#01BB00` 与
+            # `bottom-column={{color|#01BB00|T O P I C}}`）。名次在段内独立编号 1..N。
+            row["小节"] = MMD
+            if item.get("rank"):
+                row["本周"] = str(item["rank"])
+            row["角标"] = TOPIC
         else:
             row.pop("小节", None)
             if item.get("rank"):
@@ -957,9 +1026,51 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
                 note = "TOPIC名次没读到，请手填"
                 row["备注"] = f"{existing}；{note}" if existing else note
                 stat["unread_topics"].append(title)       # type: ignore[union-attr]
+            elif item.get("section") == MMD and not targets:
+                # 用户 2026-12-04（#66）：MMD杯是独立一段，名次读不到也先占一行，
+                # 不能让整段又消失。
+                existing = str(row.get("备注") or "").strip()
+                note = "MMD杯名次没读到，请手填"
+                row["备注"] = f"{existing}；{note}" if existing else note
+                stat["unread_topics"].append(title)       # type: ignore[union-attr]
         merged_rows.append(row)
+    # 用户 2026-12-04（#66 复盘）：同一段里「同一名次」的多张卡只可能是一张卡被读花，
+    # 但 `assign()` 的第二张卡要求标题相似度 ≥0.8（`ほめ春香 超陰乱` vs `超険乱` 会掉），
+    # 结果带数字的那张被丢、只剩没数字的那张，还会因为带着 TOPIC 角标被下面当成
+    # 「额外 TOPIC 曲」补成重复行（`MMD杯` 段 6 条变成 10 条）。这里按「段 + 名次」
+    # 把没用上的同段行并进已经生成的行，只补空字段（曲名/段/名次不动）。
+    by_rank: Dict[Tuple[str, int], dict] = {}
+    for row in merged_rows:
+        section = str(row.get("小节") or "").strip()
+        if section not in (EXTRA, MMD):
+            continue
+        rank = rank_number(row.get("本周"))
+        if rank is not None:
+            by_rank.setdefault((section, rank), row)
     for row in ocr_rows:
         if id(row) in used:
+            continue
+        section = str(row.get("小节") or "").strip()
+        if section not in (EXTRA, MMD):
+            continue
+        rank = rank_number(row.get("本周"))
+        target = by_rank.get((section, rank)) if rank is not None else None
+        if target is None:
+            continue
+        for name, value in row.items():
+            if name in ("曲名", "小节", "本周") or not value:
+                continue
+            if not str(target.get(name) or "").strip():
+                target[name] = value
+        used.add(id(row))
+        stat["merged"] = int(stat["merged"]) + 1        # type: ignore[call-overload]
+    for row in ocr_rows:
+        if id(row) in used:
+            continue
+        section = str(row.get("小节") or "").strip()
+        if section in (EXTRA, MMD):
+            # 同段同名的第二张卡已经并过了，剩下的就是没配上的同段行，直接丢
+            stat["dropped"].append(str(row.get("曲名") or row.get("title") or ""))  # type: ignore
             continue
         if str(row.get("角标") or "").strip() == TOPIC:
             row.setdefault("_序", str(len(merged_rows) + 1000))
@@ -1025,6 +1136,6 @@ def title_score(left: str, right: str) -> float:
 __all__ = ["playlist_url", "parse_playlist", "fetch_playlist", "fetch_playlist_ex", "align",
            "wanted", "must_have", "label_of", "topic_candidates", "match_item", "rank_number",
            "title_score",
-           "MAIN", "EXTRA", "PICKUP", "TOPIC", "HISTORY", "OP", "ED", "SEQUENCE_LABELS",
+           "MAIN", "EXTRA", "MMD", "PICKUP", "TOPIC", "HISTORY", "OP", "ED", "SEQUENCE_LABELS",
            "PLAYLIST_RETRIES", "PLAYLIST_BACKOFF", "RETRY_STATUS",
            "DROP", "MATCH_MIN", "MIN_ITEMS", "TAIL_LEN", "ANCHOR_TITLE_PREFIX"]

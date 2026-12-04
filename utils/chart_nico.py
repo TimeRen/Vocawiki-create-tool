@@ -1790,11 +1790,59 @@ BILIBILI_PAGE_SIZE = 20
 BILIBILI_PAGES = 2
 
 
+def _duration_seconds(value: object) -> int:
+    """B站搜索结果的 `duration` → 秒（`26:43` / `1:02:03` / `1603` 都认）。"""
+    text = str(value or "").strip()
+    if not text:
+        return 0
+    if text.isdigit():
+        return int(text)
+    parts = text.split(":")
+    try:
+        numbers = [int(part) for part in parts]
+    except ValueError:
+        return 0
+    if not numbers:
+        return 0
+    total = 0
+    for number in numbers:
+        total = total * 60 + number
+    return total
+
+
+def _bilibili_candidate_score(item: dict) -> int:
+    """给搜索到的搬运候选打分（分高者更像「整期榜单」而不是「原创榜」）。
+
+    #66 的坑：搜「週刊UTAU Ranking #66」第一条是 `週刊UTAU原创排行 #66`
+    （`BV1hx411T75y`，10 分钟、只收原创曲），真正的搬运 `BV1ne411s74o` 是 26:43 的
+    整期榜单。两者标题里都有 UTAU 与期数，所以必须再按「是不是原创榜」和「时长」筛。
+    """
+    title = str(item.get("title") or "")
+    lowered = title.lower()
+    score = 0
+    if "原创" in title or "オリジナル" in title or "original" in lowered:
+        score -= 100
+    if "ranking" in lowered or "ランキング" in title:
+        score += 30
+    seconds = _duration_seconds(item.get("duration"))
+    if seconds >= 1200:
+        score += 40
+    elif seconds >= 900:
+        score += 25
+    elif seconds < 300:
+        score -= 30
+    description = str(item.get("description") or "").lower()
+    if "utau" in description:
+        score += 5
+    return score
+
+
 def _search_bilibili(keyword: str, index: int, page: int = 1) -> str:
-    """搜一页 bilibili（20 条），挑「标题里同时有 UTAU 与期数」的那条。
+    """搜一页 bilibili（20 条），挑「标题里同时有 UTAU 与期数」里最像整期榜单的那条。
 
     **不做净化**（`purify=False`）：净化会按相关度重排/丢弃，我们要的是「整页都看一眼」；
-    真正的筛选在下面按「UTAU + 期数」自己判。
+    真正的筛选在下面自己判：先过「UTAU + 期数」，再按 `_bilibili_candidate_score` 排序
+    （原创榜 / 短视频会掉到后面），见 #66 的 `BV1hx411T75y` vs `BV1ne411s74o`。
     """
     try:
         from utils.producer_template import bilibili_search_items
@@ -1813,6 +1861,7 @@ def _search_bilibili(keyword: str, index: int, page: int = 1) -> str:
     except Exception as e:                       # noqa: BLE001 - 搜不到就算了
         logging.debug("搜索bilibili「%s」失败：%s", keyword, e)
         return ""
+    candidates: List[Tuple[int, str]] = []
     for item in found or []:
         name = PLAIN_TITLE_RE.sub("", str(item.get("title") or ""))
         lowered = name.lower()
@@ -1822,8 +1871,11 @@ def _search_bilibili(keyword: str, index: int, page: int = 1) -> str:
             continue
         identifier = str(item.get("bvid") or "")
         if identifier.startswith("BV"):
-            return identifier
-    return ""
+            candidates.append((_bilibili_candidate_score(item), identifier))
+    if not candidates:
+        return ""
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return candidates[0][1]
 
 
 def _mentions_index(title: str, index: int) -> bool:

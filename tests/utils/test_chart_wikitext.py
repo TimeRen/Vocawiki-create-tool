@@ -311,5 +311,21 @@ class ChartWorkRenderTest(unittest.TestCase):
         self.assertLess(text.index("=== UTAU番外榜 ==="), text.index("番外第一"))
 
 
+    def test_mmd_section_is_rendered_after_the_extra_section(self):
+        """#66：MMD 杯独立成节，排在番外榜之后（行带 TOPIC 绿角标）。"""
+        from utils import chart_editor as ce
+
+        text = cw.render(self._work([
+            ce.ChartRow(rank="1", title="主榜第一", video_id="sm1", score="100"),
+            ce.ChartRow(rank="1", title="番外第一", video_id="sm2", score="90", section="番外"),
+            ce.ChartRow(rank="1", title="MMD第一", video_id="sm3", score="80",
+                        section="MMD杯", badge="TOPIC")]))
+        self.assertIn("=== UTAU番外榜 ===", text)
+        self.assertIn("=== MMD杯 ===", text)
+        self.assertIn("|bottom-column = {{color|#01BB00|T O P I C}}", text)
+        self.assertLess(text.index("=== UTAU番外榜 ==="), text.index("=== MMD杯 ==="))
+        self.assertLess(text.index("=== MMD杯 ==="), text.index("MMD第一"))
+
+
 if __name__ == "__main__":
     unittest.main()
