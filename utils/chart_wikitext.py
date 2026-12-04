@@ -77,8 +77,23 @@ SEQUENCE_BADGES = ("HISTORY", "OP", "ED")
 # 番外榜的小节标题（与《周刊UTAU排行榜52》页面逐字节一致）
 SECTION_EXTRA_HEADING = "=== UTAU番外榜 ==="
 # #66 起，MMD 杯独立成节（放在番外榜之后、名次重新从 1 开始，见《周刊UTAU排行榜66》）。
+# 不是每期都有这一段：没有 MMD 行时整段不出现。卡片标题里带「第N回MMD杯本選」时，
+# 标题照站点先例《周刊UTAU排行榜199》写成 `=== TOPIC(第N回MMD杯本選) ===`
+# （用户 2026-12-05 选定）；抓不到届数就退回简单写法。
 SECTION_MMD = "MMD杯"
 SECTION_MMD_HEADING = "=== MMD杯 ==="
+MMD_EVENT_RE = re.compile(r"第\s*([0-9]{1,3})\s*回\s*(?:MMD|ＭＭＤ)\s*杯")
+
+
+def mmd_heading(rows) -> str:
+    """MMD 段的小节标题：卡片标题里有「第N回MMD杯本選」就用带届数的写法。"""
+    for row in rows or []:
+        text = f"{getattr(row, 'raw_title', '') or ''} {getattr(row, 'title', '') or ''}"
+        text = text.upper().replace("Ｍ", "M").replace("Ｄ", "D")
+        match = MMD_EVENT_RE.search(text)
+        if match:
+            return f"=== TOPIC(第{int(match.group(1))}回MMD杯本選) ==="
+    return SECTION_MMD_HEADING
 
 
 
@@ -301,8 +316,9 @@ def render(work) -> str:
     main_rows = [row.to_params() for row in live
                  if str(row.section or "").strip() not in ("番外", SECTION_MMD)]
     extra_rows = [row.to_params() for row in live if str(row.section or "").strip() == "番外"]
-    mmd_rows = [row.to_params() for row in live
+    mmd_live = [row for row in live
                 if str(row.section or "").strip() == SECTION_MMD]
+    mmd_rows = [row.to_params() for row in mmd_live]
     main_rows, folded = _drop_duplicate_bricks(main_rows)
     extra_rows, extra_folded = _drop_duplicate_bricks(extra_rows)
     mmd_rows, mmd_folded = _drop_duplicate_bricks(mmd_rows)
@@ -314,7 +330,7 @@ def render(work) -> str:
     if extra_rows:
         groups.append((SECTION_EXTRA_HEADING, extra_rows))
     if mmd_rows:
-        groups.append((SECTION_MMD_HEADING, mmd_rows))
+        groups.append((mmd_heading(mmd_live), mmd_rows))
     return render_page(header_params,
                        lead_sentence(work.spec, work.index, work.publish, work.uploader,
                                      work.rule),
@@ -329,5 +345,5 @@ def page_title(work) -> str:
 __all__ = ["header", "brick", "parse_bricks", "parse_header", "plain_id", "id_prefix",
            "lead_sentence", "navbox", "video_section", "render_page", "render", "page_title",
            "badge_params", "BADGES", "BADGE_NAMES", "SEQUENCE_BADGES", "SECTION_EXTRA_HEADING",
-           "SECTION_MMD", "SECTION_MMD_HEADING",
+           "SECTION_MMD", "SECTION_MMD_HEADING", "mmd_heading",
            "HEADER_ORDER", "ROW_ORDER", "CATEGORY", "BRICK_TEMPLATE"]

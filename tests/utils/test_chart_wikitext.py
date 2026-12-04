@@ -338,6 +338,17 @@ class ChartWorkRenderTest(unittest.TestCase):
         # 旧期（#64 / #65）的「MMD 并进番外连续编号」写法不受影响
         self.assertIn("番外第一", text)
 
+    def test_mmd_heading_follows_event_round_when_card_title_has_it(self):
+        """卡片标题带「第4回MMD杯本選」时，小节标题照 #199 写成 `=== TOPIC(第4回MMD杯本選) ===`。"""
+        from utils import chart_editor as ce
+
+        text = cw.render(self._work([
+            ce.ChartRow(rank="1", title="MMD第一", video_id="sm3", score="80",
+                        section="MMD杯", badge="TOPIC",
+                        raw_title="【第4回MMD杯本選】MMD第一")]))
+        self.assertIn("=== TOPIC(第4回MMD杯本選) ===", text)
+        self.assertNotIn("=== MMD杯 ===", text)
+
 
 if __name__ == "__main__":
     unittest.main()
