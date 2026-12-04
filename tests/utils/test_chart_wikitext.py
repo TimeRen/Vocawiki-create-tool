@@ -326,6 +326,18 @@ class ChartWorkRenderTest(unittest.TestCase):
         self.assertLess(text.index("=== UTAU番外榜 ==="), text.index("=== MMD杯 ==="))
         self.assertLess(text.index("=== MMD杯 ==="), text.index("MMD第一"))
 
+    def test_mmd_heading_is_absent_when_this_issue_has_no_mmd_rows(self):
+        """不是每期都有 MMD 杯（#66 只是特例）：没有 MMD 行时页面不能多出这一段。"""
+        from utils import chart_editor as ce
+
+        text = cw.render(self._work([
+            ce.ChartRow(rank="1", title="主榜第一", video_id="sm1", score="100"),
+            ce.ChartRow(rank="1", title="番外第一", video_id="sm2", score="90", section="番外")]))
+        self.assertNotIn("MMD杯", text)
+        self.assertIn("=== UTAU番外榜 ===", text)
+        # 旧期（#64 / #65）的「MMD 并进番外连续编号」写法不受影响
+        self.assertIn("番外第一", text)
+
 
 if __name__ == "__main__":
     unittest.main()
