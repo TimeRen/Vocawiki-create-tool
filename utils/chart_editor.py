@@ -484,6 +484,23 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
         ui.check_run_cancelled()
         reporter.at("extract", "下载 / 抽帧没成功，改用浏览器截图…")
         frames = capture_in_browser(work.video_id)
+    if not frames:
+        # 用户 2026-12-04 的 #66：niconico 这期只对日本 IP 开放（geo restriction），
+        # 但B站有人搬了同一期视频 —— 用转载当取帧源，识别链路完全一样。
+        reason = chart_video.last_error() or "下载 / 抽帧没成功"
+        bvid = str(work.bilibili or (cached or {}).get("bilibili") or "").strip()
+        if not bvid and cfg.bilibili_search:
+            bvid = str(find_bilibili(spec, index,
+                                     previous=str((cached or {}).get("bilibili") or "")) or "").strip()
+        if bvid:
+            reporter.at("extract", f"niconico 取不到（{reason}），改用B站转载 {bvid}…")
+            logging.info("榜单视频%s改用B站转载%s（niconico：%s）", work.video_id, bvid, reason)
+            frames, video_path, duration = chart_video.prepare_frames_from_bilibili(
+                bvid, work.video_id, cfg.frame_interval, cfg.max_frames, workdir=video_dir,
+                cancel=ui.check_run_cancelled, progress=report_video)
+            if frames:
+                work.bilibili = bvid
+                reporter.note(f"niconico 取不到（{reason}），这轮画面取自B站转载 {bvid}")
     work.frames = len(frames)
     if frames:
         ui.check_run_cancelled()

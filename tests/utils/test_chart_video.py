@@ -566,5 +566,59 @@ class DownloadAccessTest(unittest.TestCase):
         self.assertEqual([], list(folder.glob("*.mp4")))
 
 
+class BilibiliFallbackTest(unittest.TestCase):
+    """niconico 只对日本 IP 开放时，用B站转载取帧（用户 2026-12-04 的 #66）。"""
+
+    def test_download_uses_the_bv_url_and_caches_under_the_sm_id(self):
+        seen = {}
+
+        class FakeYDL:
+            def __init__(self, options):
+                seen.update(options)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def extract_info(self, url, download=True):
+                seen["url"] = url
+                (folder / "sm9739939.mp4").write_bytes(b"x")
+                return {"id": "sm9739939", "duration": 1603.8}
+
+            def prepare_filename(self, _info):
+                return str(folder / "sm9739939.mp4")
+
+        fake_config = mock.Mock()
+        fake_config.chart = mock.Mock(download_proxy="", nico_cookies="")
+        fake_config.proxies = ""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with mock.patch.object(cv, "ytdlp_available", return_value=True), \
+                 mock.patch.object(cv, "_probe_duration", return_value=1603.8), \
+                 mock.patch.dict("sys.modules", {"yt_dlp": mock.Mock(YoutubeDL=FakeYDL)}), \
+                 mock.patch("config.config.get_config", return_value=fake_config), \
+                 mock.patch("config.config.get_resource_path", return_value=""):
+                path, duration = cv.download_bilibili("sm9739939", "BV1ne411s74o", folder)
+        self.assertEqual("https://www.bilibili.com/video/BV1ne411s74o/", seen.get("url"))
+        self.assertIsNotNone(path)
+        self.assertEqual("sm9739939.mp4", path.name)
+        self.assertAlmostEqual(1603.8, duration, places=1)
+
+    def test_prepare_frames_from_bilibili_returns_frames(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with mock.patch.object(cv, "download_bilibili",
+                                   return_value=(folder / "sm1.mp4", 60.0)), \
+                 mock.patch.object(cv, "extract_frames",
+                                   return_value=[(0.1, b"x"), (0.9, b"y")]):
+                frames, path, duration = cv.prepare_frames_from_bilibili(
+                    "BV1", "sm1", 4.0, 10, workdir=folder)
+        self.assertEqual(2, len(frames))
+        self.assertEqual("sm1.mp4", Path(path).name)
+        self.assertEqual(60.0, duration)
+
+
 if __name__ == "__main__":
     unittest.main()

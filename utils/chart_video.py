@@ -704,6 +704,139 @@ def video_frames(video_id: str, interval: float = 4.0, max_frames: int = 400,
     return frames
 
 
+def download_bilibili(video_id: str, bvid: str, folder: Path,
+                      max_height: int = MIN_HEIGHT,
+                      cancel: Optional[Callable[[], None]] = None,
+                      progress: Optional[Callable[[float, str], None]] = None
+                      ) -> Tuple[Optional[Path], float]:
+    """从**B站转载**下载同一期视频（niconico 只对日本 IP 开放时的退路，用户 2026-12-04 的 #66）。
+
+    B站转载的时长与原片一致（#66：1603.8 秒 = niconico 的 26:43），抽帧后同样能识别。
+    文件按 `<sm号>.mp4` 存进同一个视频缓存目录，所以之后的「重跑 / 沿用视频」、
+    时间轴重采都走同一套逻辑。
+    """
+    folder = Path(folder)
+    cached = cache_path_for(folder, video_id)
+    if cached.exists() and cached.stat().st_size > 0:
+        logging.info("B站转载%s已在缓存里（%s），跳过下载", video_id, _size_text(cached))
+        if progress is not None:
+            progress(1.0, "沿用已下载的视频")
+        return cached, _probe_duration(cached)
+    if not ytdlp_available():
+        return None, 0.0
+    import yt_dlp
+
+    folder.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+
+    def hook(status: dict) -> None:
+        if cancel is not None:
+            cancel()
+        if progress is None:
+            return
+        fraction = _download_fraction(status or {})
+        if fraction is not None:
+            progress(fraction, _speed_text(status or {}, started))
+
+    url = f"https://www.bilibili.com/video/{bvid}/"
+    base_options = {
+        "format": (f"worstvideo[height<={max_height}][ext=mp4]/worstvideo[ext=mp4]/"
+                   "worstvideo/best"),
+        "outtmpl": str(folder / f"{video_id}.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "socket_timeout": 30,
+        "retries": 3,
+        "progress_hooks": [hook],
+    }
+    proxy, _cookies = download_settings()
+    # B站：先直连（国内直连最稳），失败再走配置里的代理（海外网络可能需要）
+    attempts: List[Optional[str]] = [None]
+    if proxy:
+        attempts.append(proxy)
+    global _LAST_ERROR
+    _LAST_ERROR = ""
+    last_error = None
+    for attempt_proxy in attempts:
+        options = dict(base_options)
+        if attempt_proxy:
+            options["proxy"] = attempt_proxy
+        logging.info("B站转载%s开始下载（%s）", bvid, attempt_proxy or "直连")
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=True)
+                path = Path(ydl.prepare_filename(info))
+            if not path.exists():
+                candidates = sorted(folder.glob(f"{video_id}.*"))
+                path = candidates[0] if candidates else None
+            if path is None:
+                continue
+            if path.suffix.lower() != ".mp4":
+                # 缓存文件名固定成 <sm号>.mp4（ffmpeg 按内容识别，不看扩展名）
+                target = cache_path_for(folder, video_id)
+                try:
+                    path.replace(target)
+                    path = target
+                except OSError as error:         # noqa: BLE001 - 改名失败也能用
+                    logging.debug("B站转载改名失败：%s", error)
+            duration = float(info.get("duration") or 0) if isinstance(info, dict) else 0.0
+            elapsed = max(0.001, time.time() - started)
+            logging.info("B站转载%s已下载：%s（%.1f分钟，用时%.0f秒）", bvid, path.name,
+                         duration / 60 if duration else 0, elapsed)
+            if progress is not None:
+                progress(1.0, f"已下载{_size_text(path)}")
+            return path, duration
+        except Exception as error:               # noqa: BLE001 - 换一种网络再试
+            if _is_cancelled(error):
+                raise
+            last_error = error
+            logging.warning("B站转载%s下载失败（%s）：%s", bvid, attempt_proxy or "直连", error)
+    _LAST_ERROR = f"B站转载{bvid}也下载失败：{last_error}"
+    return None, 0.0
+
+
+def prepare_frames_from_bilibili(bvid: str, video_id: str, interval: float = 4.0,
+                                 max_frames: int = 400,
+                                 workdir: Optional[Path] = None,
+                                 cancel: Optional[Callable[[], None]] = None,
+                                 progress: Optional[Callable[[str, float, str], None]] = None
+                                 ) -> Tuple[List[Tuple[float, bytes]], Optional[Path], float]:
+    """B站转载下载 + 抽帧 → `(帧, mp4路径, 时长)`（`prepare_frames` 的 B站版）。"""
+    folder = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="chart_video_"))
+    own = workdir is None
+
+    def report(stage: str) -> Callable[[float, str], None]:
+        if progress is None:
+            return lambda _fraction, _detail="": None
+        return lambda fraction, detail="": progress(stage, fraction, detail)
+
+    try:
+        if cancel is not None:
+            cancel()
+        started = time.time()
+        path, duration = download_bilibili(video_id, bvid, folder, cancel=cancel,
+                                           progress=report("download"))
+        if path is None:
+            return [], None, 0.0
+        if not duration:
+            duration = _probe_duration(path)
+        if cancel is not None:
+            cancel()
+        step = min(float(interval or DENSE_STEP), DENSE_STEP)
+        logging.info("B站转载抽帧开始：%.1f分钟的视频，每%.1f秒采一张（准备用时%.1f秒）",
+                     duration / 60 if duration else 0, step, time.time() - started)
+        frames = extract_frames(path, int(max_frames or 400), duration=duration,
+                                progress=report("extract"), step=step)
+        if progress is not None:
+            progress("extract", 1.0, f"抽出{len(frames)}帧")
+        return frames, path, duration
+    finally:
+        if own:
+            cleanup(folder)
+
+
 def prepare_frames(video_id: str, interval: float = 4.0, max_frames: int = 400,
                    workdir: Optional[Path] = None,
                    cancel: Optional[Callable[[], None]] = None,
@@ -771,6 +904,7 @@ def cleanup(folder) -> None:
 
 
 __all__ = ["ytdlp_available", "ffmpeg_path", "frame_count", "frame_budget", "download",
+           "download_bilibili", "prepare_frames_from_bilibili",
            "extract_frames", "mean_hash", "video_frames", "prepare_frames", "resample_frames",
            "parse_showinfo_times", "cleanup", "prune_videos", "cache_path_for",
            "MIN_HEIGHT", "FRAME_MAX_EDGE", "DENSE_STEP", "RESAMPLE_STEP"]
