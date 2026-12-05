@@ -975,7 +975,100 @@ def _section_groups(items: Sequence[dict]) -> Dict[str, List[int]]:
     return groups
 
 
+def _repair_numbers_from_twins(rows: List[dict], source_rows: Sequence[dict]) -> int:
+    """同一首的画面行数字对不上公式时，用同名的另一行（能对上公式的）读数纠正。
+
+    #67 的 Magnet（sm9721405）在整页表兜底阶段被星間飛行 的第 7 名数字顶掉、又混进了
+    自己卡片那一行的再生数，最后 2022/171/160/16 反解出权重 9.56。整页表扫描出来的
+    卡片行（137 / 216 / 171 / 6 / 2）其实也在，只是被对齐阶段合并丢了。这里在对齐之后
+    按同名行补一次，优先用能对上公式的那一组数字。
+    """
+    if not rows:
+        return 0
+    twins: Dict[str, dict] = {}
+    for row in source_rows or []:
+        name = _title_key(str(row.get("曲名") or ""))
+        if not name or not str(row.get("得点") or "").strip():
+            continue
+        if not _numbers_ok(row):
+            continue
+        twins.setdefault(name, row)
+    fixed = 0
+    for row in rows:
+        if _numbers_ok(row):
+            continue
+        if not str(row.get("得点") or "").strip():
+            continue
+        twin = twins.get(_title_key(str(row.get("曲名") or "")))
+        if twin is None:
+            continue
+        for name in ("得点", "再生", "评论", "收藏", "评论权重"):
+            value = twin.get(name)
+            if value:
+                row[name] = value
+        # 新音源 TOPIC 的 `本周` 是累计编号（Magnet 是 137），被读成主榜名次 7 时也一样纠正
+        if str(row.get("角标") or "").strip() == "TOPIC":
+            current = str(row.get("本周") or "").strip()
+            better = str(twin.get("本周") or "").strip()
+            if better.isdigit() and (not current.isdigit() or int(better) > int(current)):
+                row["本周"] = better
+        fixed += 1
+    if fixed:
+        logging.info("榜单：%d行的数字对不上公式，按同一首的另一次读数纠正", fixed)
+    return fixed
+
+
+def _numbers_ok(row: dict) -> bool:
+    """这一行的四个数字能否按「得点 = 再生 + 评论×权重 + 收藏×20」对得上。"""
+    try:
+        score = int(str(row.get("得点") or "").replace(",", ""))
+        view = int(str(row.get("再生") or "").replace(",", ""))
+        comment = int(str(row.get("评论") or "").replace(",", ""))
+        mylist = int(str(row.get("收藏") or "").replace(",", ""))
+    except ValueError:
+        return False
+    weight_text = str(row.get("评论权重") or "").strip()
+    try:
+        weight = float(weight_text) if weight_text else 0.0
+    except ValueError:
+        return False
+    if not 0.25 <= weight <= 1.4:
+        return False
+    return abs(score - (view + comment * weight + 20 * mylist)) <= 1.0
+
+
+def _prefer_consistent_rows(rows: Sequence[dict]) -> List[dict]:
+    """同一个视频出现两行时，留数字能对上公式的那一行（#67 的 Magnet）。
+
+    #67 的 Magnet（sm9721405）在整页表兜底里被星間飛行 的第 7 名数字顶掉，
+    同时卡片那一行（137 / 216 / 171 / 6 / 2）也在；两行 id 相同，公式只对得上卡片那行。
+    以前按先来后到留了错的那行 → 页面里 Magnet 的得点变成 2022。这里按「公式对得上
+    > 数字填得多」排序，留最好的那一行。
+    """
+    if not rows:
+        return list(rows)
+    best: Dict[str, Tuple[int, int, int, dict]] = {}
+    order: List[str] = []
+    for index, row in enumerate(rows):
+        video_key = str(row.get("id") or "").strip() or str(row.get("视频ID") or "")
+        if not video_key:
+            video_key = "row-%d" % index
+        filled = sum(1 for name in ("得点", "再生", "评论", "收藏")
+                     if str(row.get(name) or "").strip())
+        rank = -index
+        score = (1 if _numbers_ok(row) else 0, filled, rank)
+        key = video_key
+        previous = best.get(key)
+        if previous is None:
+            best[key] = (score, row)
+            order.append(key)
+        elif score > previous[0]:
+            best[key] = (score, row)
+    return [best[key][1] for key in order]
+
+
 def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[List[dict], dict]:
+
     """把画面 OCR 的行对齐到播放列表 → `(新行, 统计)`。
 
     * `本周 / 小节 / 曲名 / id` 一律以播放列表为准；`角标` 优先用画面位置判出来的那个
@@ -1193,7 +1286,8 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
         logging.info("榜单：%d首TOPIC候选画面里没读到名次，已先占一行等手填：%s",
                      len(stat["unread_topics"]),
                      "、".join(str(name) for name in stat["unread_topics"]))
-    return merged_rows, stat
+    _repair_numbers_from_twins(merged_rows, rows)
+    return _prefer_consistent_rows(merged_rows), stat
 
 
 def _clear_numbers(row: dict) -> None:

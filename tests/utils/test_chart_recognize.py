@@ -382,6 +382,142 @@ class TableRequestTest(unittest.TestCase):
         self.assertEqual(10, len(table))
 
 
+class TablePageScanTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：整页表逐页版式扫描。
+
+    原来靠横幅 OCR 判表格页 + 4 帧一请求读表，一页只回 1~2 行、主榜 5~20 名永远空着。
+    新方案：纯 numpy 按名次列橙色像素判页 → 一页一次 OCR → 按列归位 → 等式校验 →
+    多帧投票；读不全的页再交给 AI 一帧一请求补读。
+    """
+
+    WIDTH = 480
+    HEIGHT = 360
+    TOPS = (45, 123, 202, 281)
+    COLUMNS = {"名次": 0.32, "得点": 0.515, "再生": 0.667, "评论": 0.80, "收藏": 0.93}
+
+    def _page(self, tops=TOPS, date_line=False):
+        from io import BytesIO
+
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (self.WIDTH, self.HEIGHT), "white")
+        draw = ImageDraw.Draw(image)
+        for top in tops:
+            # 名次列（画面宽度 24%～40%）的橙色大字
+            draw.rectangle((int(0.26 * self.WIDTH), top,
+                            int(0.36 * self.WIDTH), top + 20), fill=(235, 90, 30))
+        if date_line:
+            # DATE 标签那一行也是橙色：离上一行太近，必须被丢掉
+            draw.rectangle((int(0.26 * self.WIDTH), 78,
+                            int(0.36 * self.WIDTH), 82), fill=(235, 90, 30))
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def _boxes(self, rows):
+        """按版式造 read_boxes() 的返回值（坐标是裁掉左侧 20% 后放大 3 倍的空间）。"""
+        left = int(0.20 * self.WIDTH)
+        boxes = []
+        for top, values in rows:
+            center_y = (top + 15) * 3
+            for name, value in values.items():
+                center_x = (self.COLUMNS[name] * self.WIDTH - left) * 3
+                boxes.append(((center_x - 25, center_y - 12, center_x + 25, center_y + 12),
+                              str(value), 0.95))
+        return boxes
+
+    def test_blank_frame_is_not_a_table_page(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGB", (self.WIDTH, self.HEIGHT), "white").save(buffer, format="PNG")
+        self.assertEqual([], cr._table_page_tops(buffer.getvalue()))
+
+    def test_four_rank_clusters_are_detected(self):
+        self.assertEqual(list(self.TOPS), cr._table_page_tops(self._page()))
+
+    def test_date_line_between_rows_is_ignored(self):
+        """DATE 标签的橙色横条离上一行很近，不能当成第 5 行。"""
+        self.assertEqual(list(self.TOPS), cr._table_page_tops(self._page(date_line=True)))
+
+    def test_scan_table_page_maps_text_into_columns(self):
+        data = self._page(tops=(45, 123, 202))
+        rows = [(45, {"名次": 21, "得点": 1203, "再生": 505, "评论": 42, "收藏": 33}),
+                (123, {"名次": 22, "得点": 1100, "再生": 469, "评论": 32, "收藏": 30}),
+                (202, {"名次": 23, "得点": 1050, "再生": 440, "评论": 30, "收藏": 28})]
+        with mock.patch.object(cr.chart_ocr, "read_boxes",
+                               return_value=self._boxes(rows)):
+            scanned = cr._scan_table_page(data)
+        self.assertEqual(3, len(scanned))
+        self.assertEqual({"名次": 21, "得点": 1203, "再生": 505, "评论": 42, "收藏": 33},
+                         scanned[0])
+        self.assertEqual(22, scanned[1]["名次"])
+
+    def test_scanned_row_equation_check(self):
+        good = {"名次": 21, "得点": 1203, "再生": 505, "评论": 42, "收藏": 33}
+        self.assertTrue(cr._scanned_row_ok(good))
+        # #67 的 45～48 那一页把 666 读成 999：等式反解出 8.6，必须判不过
+        bad = {"名次": 46, "得点": 999, "再生": 474, "评论": 13, "收藏": 9}
+        self.assertFalse(cr._scanned_row_ok(bad))
+        self.assertTrue(cr._scanned_row_ok({"名次": 46, "得点": 666, "再生": 474,
+                                            "评论": 13, "收藏": 9}))
+        # 评论为 0 时权重无意义，只要求 得点 ≈ 再生 + 收藏×20
+        self.assertTrue(cr._scanned_row_ok({"名次": 5, "得点": 100, "再生": 80,
+                                            "评论": 0, "收藏": 1}))
+
+    def test_same_page_tolerates_video_noise(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        first = Image.new("RGB", (self.WIDTH, self.HEIGHT), (250, 250, 250))
+        second = Image.new("RGB", (self.WIDTH, self.HEIGHT), (249, 250, 251))
+        other = Image.new("RGB", (self.WIDTH, self.HEIGHT), "white")
+        from PIL import ImageDraw
+
+        ImageDraw.Draw(other).rectangle((0, 0, 200, 200), fill=(30, 30, 30))
+        buffers = []
+        for image in (first, second, other):
+            buffer = BytesIO()
+            image.save(buffer, format="PNG")
+            buffers.append(buffer.getvalue())
+        self.assertTrue(cr._same_page(cr._frame_signature(buffers[0]),
+                                      cr._frame_signature(buffers[1])))
+        self.assertFalse(cr._same_page(cr._frame_signature(buffers[0]),
+                                       cr._frame_signature(buffers[2])))
+
+    def test_pages_are_voted_and_incomplete_pages_are_handed_to_ai(self):
+        frames = [(index / 100.0, self._page()) for index in range(3)]
+        full = [{"名次": 21, "得点": 1203, "再生": 505, "评论": 42, "收藏": 33}]
+        partial = [{"名次": 45, "得点": 684, "再生": 313, "评论": 12, "收藏": 15}]
+        with mock.patch.object(cr, "_table_page_tops", return_value=[45, 123, 202, 281]), \
+                mock.patch.object(cr, "_frame_signature", side_effect=[b"\x00", b"\x00", b"\x10"]), \
+                mock.patch.object(cr, "_scan_table_page", side_effect=[full, full, partial]):
+            table, unread = cr._scan_table_pages(frames)
+        self.assertEqual("1203", table["21"]["得点"])
+        self.assertEqual(2, len(unread), "只读到 1 行的页要交给 AI 补读（每页留一帧）")
+        self.assertEqual([0.0, 0.02], [round(float(item[0]), 2) for item in unread])
+
+
+    def test_merge_scanned_table_prefers_the_self_consistent_scan(self):
+        """扫描出来的一行 4 个数字来自同一页同一行、还过了等式校验 → 整行覆盖 AI 读数。
+
+        #67 的实测：AI 表行把第 21 名的得点和邻行的再生拼在一起，反解权重 -8.6；
+        扫描行是自洽的（1203/505/42/33 → 权重 0.90），必须以扫描为准。
+        """
+        table = {"21": {"曲名": "A", "得点": "1203", "再生": "1014", "评论": "19"},
+                 "22": {"得点": "0", "再生": "469", "评论": "32", "收藏": "30"}}
+        scanned = {"21": {"得点": "1203", "再生": "505", "评论": "42", "收藏": "33"},
+                   "22": {"得点": "9999", "再生": "1"}}
+        filled = cr._merge_scanned_table(table, scanned)
+        self.assertEqual("505", table["21"]["再生"], "扫描行整行覆盖 AI 的拼行")
+        self.assertEqual("0.90", table["21"]["评论权重"], "评论权重按合并后数字反解")
+        self.assertEqual("9999", table["22"]["得点"], "扫描到的名次同样以扫描为准")
+        self.assertGreater(filled, 0)
+
+
 class OffTableTest(unittest.TestCase):
     """用户 2026-12-05（#67 复盘）：番外 / MMD杯 / 新音源 TOPIC 都不在整页表里。"""
 

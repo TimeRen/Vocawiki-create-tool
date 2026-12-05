@@ -1356,6 +1356,241 @@ def _is_table_frame(data: bytes) -> bool:
     return False
 
 
+# 整页排名表的固定版式（用户 2026-12-05 的 #67 复盘）：每页 4 行，右侧五列依次是
+# 名次 / 合計ポイント / 再生数 / コメント数 / マイリスト数。数字之间靠得比较近，所以按
+# 「离哪一列的中心最近」归位，比严格落在区间里稳。
+TABLE_COLUMNS = (("名次", 0.24, 0.40), ("得点", 0.42, 0.61),
+                 ("再生", 0.60, 0.735), ("评论", 0.73, 0.875), ("收藏", 0.875, 1.0))
+TABLE_ROW_GAP = 0.15      # 相邻两行名次的最小纵向距离（占画面高度的比例）
+TABLE_MIN_ROWS = 3        # 一页至少读到 3 行才认（翻页渐变帧会被丢掉）
+
+
+def _table_page_tops(data: bytes) -> List[int]:
+    """整页排名表每一行「名次」的纵坐标；不是表格页返回 `[]`。
+
+    只看左侧名次那一列（画面宽度的 24%～40%）的橙色像素：表格页每行都有一个橙色的大
+    名次数字，卡片页那一块是 PV 画面或白底，几乎不会有这么多橙色像素。这一层是纯
+    numpy，单帧约 2ms —— 用户 2026-12-05 明确要求别再逐帧跑横幅 OCR 判断表格页。
+    """
+    try:
+        import io
+
+        import numpy as np
+        from PIL import Image
+    except Exception as error:               # noqa: BLE001 - 没装 PIL/numpy 就当没有表格
+        logging.debug("整页表版式扫描不可用：%s", error)
+        return []
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception as error:               # noqa: BLE001 - 坏帧直接跳过
+        logging.debug("整页表版式扫描：这张帧打不开（%s）", error)
+        return []
+    width, height = image.size
+    pixels = np.asarray(image).astype(int)
+    orange = ((pixels[:, :, 0] > 170) & (pixels[:, :, 1] > 50)
+              & (pixels[:, :, 1] < 175) & (pixels[:, :, 2] < 120))
+    column = orange[:, int(0.24 * width):int(0.40 * width)].sum(axis=1)
+    threshold = max(2, int(0.012 * width))
+    runs: List[List[int]] = []
+    current: List[int] = []
+    for y in range(height):
+        if column[y] > threshold:
+            current.append(y)
+        elif current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    tops: List[int] = []
+    for run in runs:
+        if not 5 <= len(run) <= 30:
+            continue
+        top = run[0]
+        if tops and top - tops[-1] < TABLE_ROW_GAP * height:
+            continue                      # DATE 标签那一行也是橙色，靠「离上一行太近」丢掉
+        tops.append(top)
+    return tops if len(tops) >= TABLE_MIN_ROWS else []
+
+
+def _scan_table_page(data: bytes) -> List[dict]:
+    """整页排名表 → 行列表（只带 名次/得点/再生/评论/收藏）。
+
+    逐页版式扫描：整页放大 3 倍只 OCR 一次，拿到每段文字的位置，再按「纵向落在哪一
+    行、横向落在哪一列」归位。用户 2026-12-05 的 #67 复盘：原来 4 帧一个请求，
+    模型输出被截断、一页只回 1～2 行；按版式裁出来读，一页一次就够。
+    """
+    tops = _table_page_tops(data)
+    if not tops:
+        return []
+    try:
+        import io
+
+        from PIL import Image
+    except Exception:                        # noqa: BLE001 - 已在 _table_page_tops 记过日志
+        return []
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:                        # noqa: BLE001
+        return []
+    width, height = image.size
+    left = int(0.20 * width)
+    scaled = image.crop((left, 0, width, height)).resize(
+        ((width - left) * 3, height * 3), Image.LANCZOS)
+    buffer = io.BytesIO()
+    scaled.save(buffer, format="PNG")
+    boxes = chart_ocr.read_boxes(buffer.getvalue())
+    if not boxes:
+        return []
+    rows: Dict[int, Dict[str, int]] = {}
+    for (x0, y0, x1, y1), text, score in boxes:
+        token = re.sub(r"[\s,]", "", str(text))
+        if not re.fullmatch(r"\d+", token) or float(score) < 0.6:
+            continue
+        center_x = (float(x0) + float(x1)) / 2.0 / 3.0 + left
+        center_y = (float(y0) + float(y1)) / 2.0 / 3.0
+        for top in tops:
+            if not (top - 1 <= center_y <= top + 31):
+                continue
+            name = None
+            for column_name, start, end in TABLE_COLUMNS:
+                if start * width <= center_x <= end * width:
+                    name = column_name
+                    break
+            if name:
+                rows.setdefault(top, {})[name] = int(token)
+            break
+    return [row for row in rows.values() if "名次" in row]
+
+
+def _scanned_row_ok(row: dict) -> bool:
+    """扫描出来的一行过不过等式校验（`得点 = 再生 + 评论×权重 + 收藏×20`）。
+
+    站上印的权重一定是 0.3～1.2 之间的数（见 `WEIGHT_BOUNDS`），反解出来的权重越界就
+    说明这一行的某个数字被读错了 —— 宁可这一行不要，也不要把错数字写进页面。
+    """
+    try:
+        score = int(row.get("得点"))
+        view = int(row.get("再生"))
+        comment = int(row.get("评论"))
+        mylist = int(row.get("收藏"))
+    except (TypeError, ValueError):
+        return False
+    if min(score, view, comment, mylist) < 0 or score < view:
+        return False
+    if comment <= 0:
+        return abs(score - view - 20 * mylist) <= 2
+    weight = (score - view - 20 * mylist) / float(comment)
+    return 0.25 <= weight <= 1.4
+
+
+def _frame_signature(data: bytes) -> Optional[bytes]:
+    """整页表帧的「同一页」签名：缩小成 16×12 的灰度图。
+
+    同一页在视频里会连续出现好几帧（每页约 7 秒、每 2 秒抽一帧），但相邻帧经过视频
+    压缩后字节并不完全一样，`md5` 挡不住重复。用户 2026-12-05：降低到 16×12 灰度再
+    比，噪声被平均掉，同一页的签名完全一样。取不到图片时返回 `None`（当作新帧）。
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except Exception:                        # noqa: BLE001 - 没装 PIL 就不去重
+        return None
+    try:
+        image = Image.open(io.BytesIO(data)).convert("L").resize((16, 12), Image.BOX)
+    except Exception:                        # noqa: BLE001
+        return None
+    return bytes(image.tobytes())
+
+
+def _same_page(left: bytes, right: bytes) -> bool:
+    """两张 `_frame_signature()` 是不是同一页（同一页的灰度差平均不到 0.2 级，换页约 14）。"""
+    if not left or not right or len(left) != len(right):
+        return False
+    return sum(abs(a - b) for a, b in zip(left, right)) / float(len(left)) <= 1.0
+
+
+def _scan_table_pages(frames: Sequence[Tuple[float, bytes]],
+                      progress=None) -> Tuple[Dict[str, dict], List[Tuple[float, bytes]]]:
+    """逐页读整页排名表 → `{名次: {得点, 再生, 评论, 收藏}}`（同一页多帧投票）。
+
+    用户 2026-12-05 的方案：不再猜「哪些帧是表格页」（#67 里靠卡片信号推出来的帧集合
+    覆盖不到 9～18 名那几页），而是把**每一帧**都用 `_table_page_tops()` 过一遍；同一页
+    的相邻帧内容完全一样（静态画面），用哈希去重，一页只 OCR 一次。
+    """
+    if not frames:
+        return {}, []
+    signature = None
+    votes: Dict[int, Dict[Tuple[int, int, int, int], int]] = {}
+    unread: List[Tuple[float, bytes]] = []
+    pages = 0
+    for number, (_position, data) in enumerate(frames, start=1):
+        if progress:
+            progress(number, len(frames))
+        tops = _table_page_tops(data)
+        if not tops:
+            continue
+        current = _frame_signature(data)
+        if signature is not None and current is not None and _same_page(signature, current):
+            continue                        # 还是上一页（视频压缩噪声很小），别再读一遍
+        signature = current
+        rows = [row for row in _scan_table_page(data) if _scanned_row_ok(row)]
+        if len(rows) < len(tops):
+            # 这一页有行没读全（#67 的 45～48 页把 666 读成 999，等式校验不过）：
+            # 把这一帧留给 AI 再读一次，别让整页作废。
+            unread.append((_position, data))
+        if not rows:
+            continue                        # 翻页动画 / 渐变帧（一页 4 行全没读出来）
+        pages += 1
+        for row in rows:
+            key = (int(row["得点"]), int(row["再生"]), int(row["评论"]), int(row["收藏"]))
+            votes.setdefault(int(row["名次"]), {})
+            votes[int(row["名次"])][key] = votes[int(row["名次"])].get(key, 0) + 1
+    table: Dict[str, dict] = {}
+    for rank, counter in votes.items():
+        key = max(counter.items(), key=lambda item: item[1])[0]
+        table[str(rank)] = {"得点": str(key[0]), "再生": str(key[1]),
+                            "评论": str(key[2]), "收藏": str(key[3])}
+    if pages:
+        logging.info("整页表：逐页版式扫描读了%d页，%d行通过等式校验", pages, len(table))
+    return table, unread
+
+
+def _merge_scanned_table(table: Dict[str, dict], scanned: Dict[str, dict]) -> int:
+    """把逐页扫描出来的数字并进整页表：扫描出来的行是**整页自洽**的，直接以它为准。
+
+    用户 2026-12-05（#67 复盘）：AI 读出来的表行可能只对了几格、甚至把邻行的数字拼在
+    一起（第 21 名 得点 1203 + 别行的再生 → 反解出权重 -8.6）。逐页扫描的一行 4 个数字
+    来自同一页、同一行，还过了等式校验，所以扫描到的行整行覆盖 AI 的值，只保留 AI 读的
+    曲名/权重以外的字段。扫描没覆盖到的名次（1～20 的卡片、101 名以后的 TOPIC 编号）
+    仍用 AI 的结果。
+    """
+    filled = 0
+    for rank, row in (scanned or {}).items():
+        target = table.setdefault(rank, {})
+        changed = False
+        for name in ("得点", "再生", "评论", "收藏"):
+            value = str(row.get(name) or "").strip()
+            if not value:
+                continue
+            if str(target.get(name) or "").strip() != value:
+                target[name] = value
+                filled += 1
+                changed = True
+        if not changed:
+            continue
+        try:
+            weight = ((int(target["得点"]) - int(target["再生"])
+                       - 20 * int(target["收藏"])) / float(target["评论"]))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        if 0.25 <= weight <= 1.4:
+            target["评论权重"] = "%.2f" % weight
+    if filled:
+        logging.info("整页表：逐页扫描读到的行整行覆盖AI读数（%d处数字）", filled)
+    return filled
+
+
 def _table_frames(frames: Sequence[Tuple[float, bytes]],
                   collected: Sequence[dict]) -> List[Tuple[float, bytes]]:
     """挑出「整页排名表」的那些帧（**贵在本地 OCR，所以要限量**）。
@@ -1509,7 +1744,8 @@ def _table_frames(frames: Sequence[Tuple[float, bytes]],
 def _table_pass(cfg: dict, spec: ChartSpec, index: int,
                 frames: Sequence[Tuple[float, bytes]],
                 collected: Sequence[dict], parallel: int = 1,
-                main_limit: int = 0) -> Dict[str, dict]:
+                main_limit: int = 0,
+                extra_frames: Sequence[Tuple[float, bytes]] = ()) -> Dict[str, dict]:
     """读整页排名表 → `{名次: 行}`。
 
     这张表是数字与权重的第二个独立来源：主榜 1～100 与 PICKUP（名次 ≤100）都能在
@@ -1517,6 +1753,9 @@ def _table_pass(cfg: dict, spec: ChartSpec, index: int,
     （TOPIC、番外）继续用卡片值 + `verify_row()` 的等式校验。
     """
     targets = _table_frames(frames, collected)
+    # 逐页版式扫描没读全的那几页（一帧一页），交给 AI 单独再读一次。
+    if extra_frames:
+        targets = list(targets) + [item for item in extra_frames if item not in targets]
     if not targets:
         return {}
     logging.info("榜单：找到%d帧整页排名表，开始专读", len(targets))
@@ -2781,7 +3020,14 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 第二处独立印刷：影片末尾的整页排名表。用户 2026-12-01 的要求是「不要再让我重修」，
     # 所以数字与权重先按这张表重写（表是结构化的一整列，还印着补正值），
     # 表里没有的段（TOPIC / 番外 / 名次 >100 的 PICKUP）继续用卡片值 + 等式校验。
-    table = _table_pass(cfg, spec, index, frames, merged, workers, main_limit)
+    scanned, unread = _scan_table_pages(frames)
+    table = _table_pass(cfg, spec, index, frames, merged, workers, main_limit,
+                        extra_frames=unread)
+    # 用户 2026-12-05（#67 复盘）：AI 的整页表读不全（4 帧一个请求，一页只回 1～2 行），
+    # 再按固定版式逐页扫一遍：每帧先花 2ms 判断是不是表格页，是就读出 4 行、按等式校验、
+    # 多帧投票。没读全的那几页刚才已经交给 AI 补读；这里把扫描结果并进去，AI 已有的不覆盖。
+    if scanned:
+        _merge_scanned_table(table, scanned)
     # 用户 2026-12-03：结构校验要拿卡片读数做裁决（单调性冲突 / 数字组重复保留谁），
     # 所以把当前的卡片行一起传进去。
     table = sanitize_table(table, rule, rows=merged)

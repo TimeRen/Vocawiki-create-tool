@@ -211,6 +211,50 @@ def read_text(image: bytes) -> List[str]:
         return []
 
 
+def read_boxes(image: bytes) -> List[Tuple[Tuple[float, float, float, float], str, float]]:
+    """一张图 → `[(bbox, 文字, 置信度)]`；bbox 是 `(x0, y0, x1, y1)` 的像素坐标。
+
+    整页排名表要按「这段数字落在哪一列」判断它属于 名次 / 得点 / 再生 / 评论 / 收藏
+    （用户 2026-12-05 的 #67 复盘：逐页版式扫描），`read_text()` 只给文本行、给不了位置，
+    所以单独留一个带位置的入口。引擎不可用 / 读不出来返回 `[]`。
+    """
+    if not image:
+        return []
+    name, instance = engine()
+    if name is None or name == "pytesseract":
+        return []                       # pytesseract 没有统一 bbox，调用方退回 read_text
+    try:
+        with _READ_LOCK:                 # 引擎不线程安全，必须串行
+            output = instance(image)
+        boxes = getattr(output, "boxes", None)
+        texts = getattr(output, "txts", None)
+        scores = getattr(output, "scores", None)
+        if boxes is None or texts is None:
+            raw = output
+            if isinstance(raw, (tuple, list)) and len(raw) == 2 and _looks_like_result(raw[0] or []):
+                raw = raw[0]             # 1.x 的 `(result, elapse)`
+            if not _looks_like_result(raw):
+                return []
+            result = []
+            for item in raw:
+                xs = [float(point[0]) for point in item[0]]
+                ys = [float(point[1]) for point in item[0]]
+                result.append(((min(xs), min(ys), max(xs), max(ys)), str(item[1]),
+                               float(item[2]) if len(item) > 2 else 1.0))
+            _FAILURES[name] = 0
+            return result
+        result = []
+        for box, text, score in zip(boxes, texts, scores or [1.0] * len(texts)):
+            xs = [float(point[0]) for point in box]
+            ys = [float(point[1]) for point in box]
+            result.append(((min(xs), min(ys), max(xs), max(ys)), str(text), float(score)))
+        _FAILURES[name] = 0
+        return result
+    except Exception as error:                   # noqa: BLE001 - 单帧读失败不该拖垮整轮
+        _note_read_failure(name, error)
+        return []
+
+
 def _number(value: str) -> Optional[int]:
     digits = re.sub(r"[^\d]", "", str(value or ""))
     return int(digits) if digits else None

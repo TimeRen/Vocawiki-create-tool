@@ -662,6 +662,25 @@ class RankNumberInheritanceTest(unittest.TestCase):
         self.assertFalse(stat.get("adopted") or [])
 
 
+class DuplicateRowTest(unittest.TestCase):
+    """同一个视频出现两行：留数字能对上公式的那一行（#67 的 Magnet）。"""
+
+    def test_the_formula_consistent_row_wins(self):
+        good = {"id": "sm9721405", "曲名": "Magnet", "本周": "137", "得点": "216",
+                "再生": "171", "评论": "6", "收藏": "2", "评论权重": "0.96"}
+        bad = {"id": "sm9721405", "曲名": "Magnet", "本周": "7", "得点": "2022",
+               "再生": "171", "评论": "160", "收藏": "16", "评论权重": "0.94"}
+        rows = cp._prefer_consistent_rows([bad, good])
+        self.assertEqual(1, len(rows))
+        self.assertEqual("216", rows[0]["得点"])
+
+    def test_a_filled_row_beats_an_empty_one_when_both_fail(self):
+        empty = {"id": "sm1", "得点": "", "再生": "", "评论": "", "收藏": ""}
+        filled = {"id": "sm1", "得点": "100", "再生": "80", "评论": "2", "收藏": ""}
+        rows = cp._prefer_consistent_rows([empty, filled])
+        self.assertEqual("100", rows[0]["得点"])
+
+
 class MmdCupTest(unittest.TestCase):
     """#66（2026-12-04）：第 4 回 MMD 杯是**独立的节**，6 条整段被丢掉过。
 
