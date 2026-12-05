@@ -310,7 +310,8 @@ class TableFrameTest(unittest.TestCase):
         """读到 21 名以后的行 → 用它们那些帧，并额外补片尾帧覆盖表头页（#65）。"""
         frames = [(index / 100.0, b"\xff\xd8fake") for index in range(100)]
         rows = [{"本周": "150", "_帧": "0.30"}]
-        picked = cr._table_frames(frames, rows)
+        with mock.patch.object(cr, "_is_table_frame", return_value=True):
+            picked = cr._table_frames(frames, rows)
         self.assertTrue(picked)
         self.assertTrue(any(0.25 <= float(item[0]) <= 0.35 for item in picked))
         self.assertTrue(any(float(item[0]) >= 0.55 for item in picked),
@@ -320,6 +321,141 @@ class TableFrameTest(unittest.TestCase):
         frames = [(index / 100.0, b"\xff\xd8fake") for index in range(40)]
         picked = cr._table_frames(frames, [])
         self.assertTrue(picked)
+
+
+class TableSignalTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：整页表的帧信号来自主榜行 + TOPIC 累计编号卡。
+
+    MMD杯 卡的行（段内名次 1~5）不能当信号 —— 它们的 `_帧` 是卡片帧，会把整页表
+    第 1~5 名读成 MMD 的卡。新音源 TOPIC 行的 `本周` 是**累计编号**（137 / 143…），
+    它印在 TOPIC 卡上，仍然是数字来源，所以保留它的卡片帧当信号。
+    """
+
+    def _frame(self, position, payload=b"\xff\xd8fake"):
+        return (position, payload)
+
+    def test_topic_card_frame_is_a_signal_but_mmd_card_is_not(self):
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(100)]
+        topic = {"本周": "137", "角标": "TOPIC", "_帧": "0.20"}
+        mmd = {"本周": "3", "小节": "MMD杯", "_帧": "0.16"}
+        main = {"本周": "60", "_帧": "0.50"}
+        picked = cr._table_frames(frames, [topic, mmd, main])
+        positions = [round(float(item[0]), 2) for item in picked]
+        # 0.20 是 TOPIC 卡：累计编号要读回来，所以是信号帧
+        self.assertIn(0.20, positions)
+        # 0.16 是 MMD杯 卡（段内名次 3），不能当整页表信号
+        self.assertNotIn(0.16, positions)
+        self.assertIn(0.50, positions)
+
+    def test_table_interval_is_read_every_frame(self):
+        """整页表是一整段连续画面：信号帧之间每一帧都要读（#67 只读到 42/100 名）。"""
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(100)]
+        rows = [{"本周": "60", "_帧": "0.50"}]
+        with mock.patch.object(cr, "_is_table_frame", return_value=True):
+            picked = cr._table_frames(frames, rows)
+        positions = [round(float(item[0]), 2) for item in picked]
+        for want in (0.49, 0.50, 0.51, 0.52):
+            self.assertIn(want, positions)
+
+
+class TableRequestTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：整页表必须**一帧一请求**。
+
+    以前 4 帧塞进一次请求，模型的 JSON 被输出上限截断，每批只回 1~2 行 ——
+    #67 的 74 帧只读到 55 行，主榜第 9~18 名永远空着。单帧请求实测一页 4 行全读对。
+    """
+
+    def test_each_table_frame_gets_its_own_request(self):
+        frames = [(index / 100.0, b"\xff\xd8fake") for index in range(20)]
+        spec = chart_nico.CHARTS["utau"]
+        asked = []
+
+        def fake_ask(cfg, prompt, images, meta=None):
+            asked.append(len(images))
+            return {"rows": [{"本周": str(len(asked)), "曲名": "x", "得点": "10"}]}
+
+        with mock.patch.object(cr, "_table_frames", return_value=frames[:10]), \
+                mock.patch.object(cr, "_images_for", return_value=["img"]), \
+                mock.patch.object(cr, "_ask", side_effect=fake_ask):
+            table = cr._table_pass({}, spec, 67, frames, [], parallel=2)
+        self.assertEqual([1] * 10, asked, "每帧应当各发一次、每次只带 1 张图")
+        self.assertEqual(10, len(table))
+
+
+class OffTableTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：番外 / MMD杯 / 新音源 TOPIC 都不在整页表里。"""
+
+    TABLE = {
+        "3": {"曲名": "花になる", "得点": "13500", "再生": "4773"},
+        "7": {"曲名": "星間飛行", "得点": "2022", "再生": "1558"},
+        "137": {"曲名": "Magnet", "得点": "216", "再生": "171"},
+    }
+
+    def test_off_table_covers_mmd_topic_and_extra(self):
+        self.assertTrue(cr._off_table({"小节": "番外", "本周": "3"}))
+        self.assertTrue(cr._off_table({"小节": "MMD杯", "本周": "3"}))
+        self.assertTrue(cr._off_table({"角标": "TOPIC", "本周": "137"}))
+        self.assertFalse(cr._off_table({"本周": "7"}))
+
+    def test_mmd_row_never_takes_table_numbers(self):
+        row = {"曲名": "UTA事件簿", "小节": "MMD杯", "本周": "3", "得点": "99243"}
+        cr.merge_table([row], self.TABLE)
+        self.assertEqual("99243", row["得点"])
+        cr.fill_from_table([row], self.TABLE)
+        self.assertEqual("99243", row["得点"])
+
+    def test_mmd_row_takes_table_numbers_when_the_title_matches(self):
+        """MMD杯 的卡帧可能被当成整页表帧读到（段内名次 1..5 与主榜同号）。
+
+        标题一致就说明是同一首 —— 允许回填，否则 #67 的 5 条 MMD 数字全空。
+        """
+        table = {"3": {"曲名": "ちょっと一息つきませんか？", "得点": "34894"}}
+        row = {"曲名": "ちょっと一息つきませんか？", "小节": "MMD杯", "本周": "3"}
+        cr.fill_from_table([row], table)
+        self.assertEqual("34894", row["得点"])
+
+    def test_topic_row_never_takes_table_numbers(self):
+        row = {"曲名": "Magnet", "角标": "TOPIC", "本周": "7", "得点": "2022"}
+        cr.merge_table([row], self.TABLE)
+        self.assertEqual("2022", row["得点"])
+        self.assertNotIn("_表名次", row)
+        cr.fill_from_table([row], self.TABLE)
+        self.assertEqual("2022", row["得点"])
+
+
+class TopicRankRepairTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：新音源的 `本周` 是累计编号，卡片上常读成个位数。"""
+
+    TABLE = {
+        "7": {"曲名": "デフォ子･重音テトで『星間飛行』", "得点": "2022", "再生": "1558",
+              "评论": "160", "收藏": "16"},
+        "137": {"曲名": "【ルカ・ミク】Magnet", "得点": "216", "再生": "171",
+                "评论": "6", "收藏": "2"},
+    }
+
+    def test_topic_rank_is_taken_from_the_table_by_title(self):
+        row = {"曲名": "Magnet", "角标": "TOPIC", "本周": "7",
+               "得点": "2022", "再生": "171", "评论": "160", "收藏": "16"}
+        fixed = cr.repair_topic_ranks([row], self.TABLE)
+        self.assertEqual(1, fixed)
+        self.assertEqual("137", row["本周"])
+        self.assertEqual("216", row["得点"])
+        self.assertEqual("6", row["评论"])
+
+    def test_main_row_is_untouched(self):
+        row = {"曲名": "星間飛行", "本周": "7", "得点": "2022"}
+        self.assertEqual(0, cr.repair_topic_ranks([row], self.TABLE))
+        self.assertEqual("7", row["本周"])
+        self.assertEqual("2022", row["得点"])
+
+    def test_implausible_rank_stays_when_no_table_title_matches(self):
+        row = {"曲名": "誰も知らない歌", "角标": "TOPIC", "本周": "7"}
+        self.assertEqual(0, cr.repair_topic_ranks([row], self.TABLE))
+        self.assertEqual("7", row["本周"])
+
+    def test_plausible_rank_is_left_alone(self):
+        row = {"曲名": "Magnet", "角标": "TOPIC", "本周": "137"}
+        self.assertEqual(0, cr.repair_topic_ranks([row], self.TABLE))
 
 
 class OpEdLabelTest(unittest.TestCase):

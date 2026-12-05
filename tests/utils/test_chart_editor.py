@@ -22,6 +22,37 @@ def work_with(rows=None):
                         end="2009年11月08日 00:00", rule="2008", rows=list(rows or []))
 
 
+class UserNameLearningTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：只学「一个日文名 → 一个歌姬」。
+
+    以前 1→N 也照记：某行把误读的 `重音テト` 改成合唱名单后，词典里就永久留下
+    `重音テト: 穂歌Sora、LOKE、重音Teto`，之后每一期所有重音テト 的歌都被写成
+    这三个人 —— 这是「本机一直修正仍未解决」的来源之一。
+    """
+
+    def setUp(self):
+        self._folder = tempfile.TemporaryDirectory()
+        user_dict.set_path(Path(self._folder.name) / "user_names.yaml")
+        chart_nico.reset_vocalist_cache()
+
+    def tearDown(self):
+        user_dict.set_path(None)
+        chart_nico.reset_vocalist_cache()
+        self._folder.cleanup()
+
+    def test_one_to_one_is_still_learned(self):
+        work = work_with([ce.ChartRow(rank="1", title="x", raw_vocalist="和音マコ",
+                                      vocalist="和音Mako")])
+        ce.remember_user_names(work)
+        self.assertEqual("和音Mako", user_dict.lookup_vocalist("和音マコ"))
+
+    def test_one_to_many_is_not_learned(self):
+        work = work_with([ce.ChartRow(rank="1", title="x", raw_vocalist="重音テト",
+                                      vocalist="穂歌Sora、LOKE、重音Teto")])
+        ce.remember_user_names(work)
+        self.assertEqual("", user_dict.lookup_vocalist("重音テト"))
+
+
 class ExtraTest(unittest.TestCase):
     def test_parses_semicolon_pairs(self):
         self.assertEqual({"翻唱": "1", "评论权重": "0.97"}, ce.parse_extra("翻唱 = 1; 评论权重 = 0.97"))

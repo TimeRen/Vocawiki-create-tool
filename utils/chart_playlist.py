@@ -430,6 +430,22 @@ def _merge_rows(targets: Sequence[dict]) -> dict:
                 continue                          # 只认第一个（最像的那张卡）的角标
             if not str(merged.get(name) or "").strip():
                 merged[name] = value
+    # 用户 2026-12-05（#67 复盘）：同一首歌有时会同时存在「卡片行」和「整页表行」
+    # （`_表名次` 是 merge_table/fill_from_table 写上的）。卡片行可能把邻行的数字
+    # 读进来（Magnet 的 2022/160/16 其实是星間飛行 第 7 名的），整页表行才是校对过的
+    # 那一组。这里让表后备行的数字/权重/名次覆盖卡片行（曲名相似才认）。
+    mine = str(merged.get("曲名") or "").strip()
+    for row in order:
+        if not str(row.get("_表名次") or "").strip():
+            continue
+        theirs = str(row.get("曲名") or "").strip()
+        if mine and theirs and _score_of(_title_key(mine), _title_key(theirs)) < 0.5:
+            continue
+        for name in ("得点", "再生", "评论", "收藏", "点赞",
+                     "评论权重", "收藏权重", "再生权重", "上周", "本周"):
+            value = row.get(name)
+            if str(value or "").strip():
+                merged[name] = value
     return merged
 
 
@@ -773,6 +789,12 @@ def assign(items: Sequence[dict], rows: Sequence[dict],
         if number is not None:
             by_rank.setdefault(number, []).append(row)
     blocked_rows: set = set()
+    main_rank_items: Dict[int, int] = {}
+    for item in playlist:
+        if _is_main_item(item):
+            number = rank_number(item.get("rank"))
+            if number is not None:
+                main_rank_items[number] = main_rank_items.get(number, 0) + 1
     for index, item in enumerate(playlist):
         if not _is_main_item(item):
             continue
@@ -790,7 +812,41 @@ def assign(items: Sequence[dict], rows: Sequence[dict],
         if picked is not None:
             result[index] = [picked]
             taken.add(id(picked))
+            if not str(picked.get("得点") or "").strip():
+                # 名次卡被拆成「标题一模一样但没数字」和「标题多出版式词但读到数字」两张时
+                # （#67 的 m.u.），上面会挑标题更干净的那张；这里把同名列那张的数字并进来。
+                siblings = [row for row in candidates
+                            if id(row) != id(picked)
+                            and str(row.get("得点") or "").strip()
+                            and not _row_foreign_badge(row)
+                            and _title_agrees(item, row)]
+                if len(siblings) == 1:
+                    for name in ("得点", "再生", "评论", "收藏", "点赞",
+                                 "评论权重", "收藏权重", "再生权重"):
+                        value = siblings[0].get(name)
+                        if value and not str(picked.get(name) or "").strip():
+                            picked[name] = value
+                    taken.add(id(siblings[0]))
+                    record("adopted", {"rank": number,
+                                       "title": item.get("title") or item.get("raw_title") or "",
+                                       "row": siblings[0].get("曲名") or ""})
             continue
+        # 用户 2026-12-05（#67 复盘）：标题核对不过时先不硬配；但如果这个名次在主榜里
+        # 只对应这一条播放列表条目、同名列又只有这一张卡（且卡上有数字），就认它——
+        # #67 的 6/8/11/19/20 名被读成 `m.u.` / `11話 ｢氷河期｣` / `空` / `ヨーグルト` /
+        # `spiritus`，标题核对拦下后数字整行丢掉，用户每次都要手补。
+        if (main_rank_items.get(number, 0) == 1):
+            numbered = [row for row in candidates
+                        if str(row.get("得点") or "").strip()
+                        and not _row_foreign_badge(row)]
+            if len(numbered) == 1:
+                picked = numbered[0]
+                result[index] = [picked]
+                taken.add(id(picked))
+                record("adopted", {"rank": number,
+                                   "title": item.get("title") or item.get("raw_title") or "",
+                                   "row": picked.get("曲名") or ""})
+                continue
         for row in candidates:
             blocked_rows.add(id(row))
             record("blocked", {"rank": number,
@@ -1041,6 +1097,40 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
                 row["备注"] = f"{existing}；{note}" if existing else note
                 stat["unread_topics"].append(title)       # type: ignore[union-attr]
         merged_rows.append(row)
+    # 用户 2026-12-05（#67 复盘）：主榜卡片标题和播放列表标题读花时（`11話 ｢氷河期｣` vs
+    # `【少年と青】11話「氷河期」【MTG】`、`空` vs `「空」`、`ヨーグルト` vs
+    # `【波音リツ】ヨーグルト【UTAUオリジナル】`），`assign()` 的标题核对会跳过这张卡，
+    # 已生成的行只剩空数字（用户每次都要手补 6/8/11/19/20 这几行）。卡上的名次是对的，
+    # 这里按「主榜名次」把没用上的卡并进来，只补空字段（曲名/id/名次仍以播放列表为准）。
+    main_by_rank: Dict[int, dict] = {}
+    for row in merged_rows:
+        if str(row.get("小节") or "").strip():
+            continue
+        rank = rank_number(row.get("本周"))
+        if rank is not None and not str(row.get("得点") or "").strip():
+            main_by_rank.setdefault(rank, row)
+    detached: List[dict] = []
+    if main_by_rank:
+        for row in ocr_rows:
+            if id(row) in used or str(row.get("小节") or "").strip():
+                continue
+            rank = rank_number(row.get("本周"))
+            target = main_by_rank.get(rank) if rank is not None else None
+            if target is None or not str(row.get("得点") or "").strip():
+                continue
+            if not _title_agrees({"raw_title": target.get("raw_title") or target.get("曲名")}, row):
+                # 名次撞上但标题毫不相干（片头广告、别的段）：不搬，免得盖错数字。
+                continue
+            for name in ("得点", "再生", "评论", "收藏", "点赞",
+                         "评论权重", "收藏权重", "再生权重"):
+                value = row.get(name)
+                if value and not str(target.get(name) or "").strip():
+                    target[name] = value
+            used.add(id(row))
+            detached.append(target)
+    if detached:
+        logging.info("榜单：%d行的数字按同名列画面补（卡片标题读花，名次对得上，请核对）",
+                     len(detached))  # type: ignore[arg-type]
     # 用户 2026-12-04（#66 复盘）：同一段里「同一名次」的多张卡只可能是一张卡被读花，
     # 但 `assign()` 的第二张卡要求标题相似度 ≥0.8（`ほめ春香 超陰乱` vs `超険乱` 会掉），
     # 结果带数字的那张被丢、只剩没数字的那张，还会因为带着 TOPIC 角标被下面当成

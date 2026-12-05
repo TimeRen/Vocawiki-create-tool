@@ -1333,6 +1333,7 @@ TABLE_PROBES = 10                # 兜底探测最多 OCR 几张（一张 ~2 秒
 TABLE_MIN_ROWS = 8               # 一次表格 pass 至少要读出这么多行才算数
 TABLE_EXTRA_FRAMES = 6           # 读到 21 名以后时，再均匀补这么多片尾帧覆盖表头页
 TABLE_COVER_RETRY_GROUPS = 2     # 表覆盖不足时最多再问几组（每组 4 张）
+TABLE_EXPAND_LIMIT = 120         # 表格区间扩帧的上限（一帧 4 行，100 名约 25~40 帧）
 # 帧太少（截图兜底 / 单测里的小样本）就别找整页表了：真周刊一期 600 帧左右，
 # 只有几帧时整页表肯定不在里面，白花一次请求。
 TABLE_MIN_FRAMES = 20
@@ -1378,6 +1379,7 @@ def _table_frames(frames: Sequence[Tuple[float, bytes]],
         seen.add(key)
         chosen.append(item)
 
+
     def add_with_neighbours(position: float) -> bool:
         target = round(float(position), 2)
         found = False
@@ -1388,23 +1390,98 @@ def _table_frames(frames: Sequence[Tuple[float, bytes]],
                 found = True
         return found
 
-    # 1. 读到 21 名以后的批次所在帧
+    # 用户 2026-12-05（#67 复盘）：整页排名表就在**最后一张主榜卡（1 名）之后**。
+    # 以前只靠「读到 21 名以后」的信号帧圈区间，而 #67 卡片阶段没有 ≥21 名的
+    # 主榜行，于是退到「后 25% 里 OCR 找 TOP100」，只命中 3 个探测点 ±2% 的 74 帧 ——
+    # 表在 0.88～1.0（2～100 名），74 帧只读到 53 行，主榜 9～18 名永远空着。
+    # 主榜 1 名是片尾最后一张卡，它之后的帧（先是「100 位以内」提示页，再是整页表）
+    # 就是表所在的那一段。
+    last_card = 0.0
+    for row in collected or []:
+        if _off_table(row):
+            continue
+        number = _rank_number(row)
+        if number is None or not (1 <= int(number) <= 20):
+            continue
+        try:
+            last_card = max(last_card, round(float(row.get(FRAME_KEY) or 0), 2))
+        except (TypeError, ValueError):
+            continue
+    after_frames: List[Tuple[float, bytes]] = []
+    if last_card > 0:
+        after = [item for item in frames if float(item[0]) > last_card + 0.005]
+        if len(after) > TABLE_EXPAND_LIMIT:
+            step_after = len(after) / float(TABLE_EXPAND_LIMIT)
+            after = [after[int(index * step_after)]
+                     for index in range(TABLE_EXPAND_LIMIT)]
+        if len(after) >= TABLE_MIN_FRAMES:
+            # 不在这里直接返回：后面还要把「旧口径」（名次信号 / 片尾探测）挑到的
+            # 帧并进来 —— #67 的 TOPIC 累计编号就印在 TOPIC 卡片帧上，只认主榜表
+            # 那一段会把这些卡丢掉（累计编号 137/143/241… 全部读不到）。
+            logging.debug("榜单：最后一张主榜卡在%.2f，之后%d帧当整页表读",
+                          last_card, len(after))
+            after_frames = after
+
+    def finish() -> List[Tuple[float, bytes]]:
+        for item in after_frames:
+            add(item)
+        return sorted(chosen, key=lambda pair: float(pair[0]))
+
+    # 1. 主力信号：**主榜**读到过名次 ≥ 21 的行所在帧
+    #
+    #    用户 2026-12-05（#67 复盘）：以前把「读到 21 名以后」的所有行都当信号 ——
+    #    新音源 TOPIC 行的 `本周` 是累计编号（137 / 143 / 241…，也 ≥21），它们的
+    #    `_帧` 是 TOPIC 卡片帧，于是把 MMD杯 / 新音源的卡帧当成了整页表帧：表里
+    #    名次 1~5 变成了 MMD杯 的卡、137/143… 变成了 TOPIC 卡，真主榜 1~5 被
+    #    `absorb()` 的「同号先到先得」挤掉（#67 里整页表第 1 名是 MMD 的「UTA事件簿」，
+    #    而主榜第 1 名「花になる」只能靠卡片自己读）。这里只认主榜行。
+    def _table_signal_rank(row: dict):
+        number = _rank_number(row)
+        if number is None:
+            return None
+        if not _off_table(row):
+            return number
+        # 新音源 TOPIC 卡上印着「累计编号」（137 / 143 / 241…），也是 ≥21 的数字，
+        # 过去它们被当成主榜名次信号，顺手把这些**卡片帧**送进了整页表专读 ——
+        # TOPIC 的数字就是靠这一路读回来的。只看角标 TOPIC 且名次 ≥21，MMD杯 卡
+        # （段内 1～5）不会混进来。
+        if (str(row.get("角标") or "").strip().upper() == TOPIC
+                and not str(row.get("小节") or "").strip()):
+            return number
+        return None
+
     high = [round(float(row.get(FRAME_KEY) or 0), 2) for row in collected or []
-            if _rank_number(row) is not None and (_rank_number(row) or 0) >= 21]
+            if (_table_signal_rank(row) or 0) >= 21]
     if high:
-        for position in dict.fromkeys(high):
+        positions = sorted(dict.fromkeys(high))
+        # 整页表是一整段**连续**画面（一帧 4 行，100 名约 25~40 帧）。以前只在
+        # 每个信号帧 ±2% 取样，中间大半帧没被选中（#67 的 50 帧只覆盖到 42/100 名，
+        # 6/11/19/20 名永远补不到）。这里把 [最小帧, 最大帧] 之间每一帧都纳入候选。
+        low = max(TABLE_SCAN_START, positions[0])
+        top = min(1.0, positions[-1] + 0.02)
+        span = [item for item in frames if low <= float(item[0]) <= top]
+        if span and not after_frames:
+            if len(span) <= TABLE_EXPAND_LIMIT:
+                for item in span:
+                    add(item)
+            else:
+                step = len(span) / float(TABLE_EXPAND_LIMIT)
+                for index in range(TABLE_EXPAND_LIMIT):
+                    add(span[int(index * step)])
+        for position in positions:
             add_with_neighbours(position)
         if chosen:
-            # 用户 2026-12-03（#65）：以前只挑「读到 21 名以后」的帧，整页表的第一页
-            # （1～20 名）常常不在这里面，主榜 1/6/9/10 的数字就是这么缺的。
-            # 再把片尾到后半段均匀补几张，保证表头那几页也在候选里。
-            tail = [item for item in frames if float(item[0]) >= 0.55] or list(frames[-40:])
+            # 再往后半段均匀补几张：表格可能比信号帧再往前后延伸一段（#65 的
+            # 1～20 名表头页、#67 的 97～100 名就是靠这几张补到的）。
+            # 只补「表格末尾之后」的帧（片尾停止位/最后一页），别把表格之前的
+            # MMD杯 / TOPIC 卡又拉回来（#67 的整页表第 1～5 名就是这么被污染的）。
+            tail = [item for item in frames if float(item[0]) > top]
             if len(tail) > TABLE_EXTRA_FRAMES:
                 step = len(tail) / float(TABLE_EXTRA_FRAMES)
                 tail = [tail[int(index * step)] for index in range(TABLE_EXTRA_FRAMES)]
             for item in tail:
                 add(item)
-            return sorted(chosen, key=lambda pair: float(pair[0]))
+            return finish()
 
     # 2. 后 25% 里限量 OCR 找 TOP100 横幅
     tail = [item for item in frames if float(item[0]) >= 0.75] or list(frames[-40:])
@@ -1422,8 +1499,8 @@ def _table_frames(frames: Sequence[Tuple[float, bytes]],
             break
         if hits >= 3:
             break
-    if chosen:
-        return sorted(chosen, key=lambda pair: float(pair[0]))
+    if chosen or after_frames:
+        return finish()
 
     # 3. 兜底：末尾若干帧
     return [item for index, item in enumerate(frames[-TABLE_TAIL_FRAMES:]) if index % 3 == 0]
@@ -1443,7 +1520,11 @@ def _table_pass(cfg: dict, spec: ChartSpec, index: int,
     if not targets:
         return {}
     logging.info("榜单：找到%d帧整页排名表，开始专读", len(targets))
-    groups = [targets[start:start + 4] for start in range(0, len(targets), 4)]
+    # 用户 2026-12-05（#67 复盘）：整页表**一帧一请求**。
+    # 以前把 4 帧（4 页、约 16 行）塞进一次请求，模型回答的 JSON 被输出上限截断，
+    # 每次只回 1～2 行 —— 74 帧只读到 55 行，第 9～18 名永远空着。单帧请求实测
+    # 4 行全读对（566/172/16/19 与画面一致），代价是请求数 ×4（并行 6 路仍够快）。
+    groups = [[item] for item in targets]
     extra = ""
     prompt = TABLE_PROMPT.format(title=f"{spec.page_prefix} #{index}", label=spec.label,
                                  index=index, extra=extra)
@@ -1464,22 +1545,45 @@ def _table_pass(cfg: dict, spec: ChartSpec, index: int,
         with ThreadPoolExecutor(max_workers=workers) as pool:
             batches_out = list(pool.map(work, groups))
     table: Dict[str, dict] = {}
+    candidates: Dict[str, List[dict]] = {}
 
     def absorb(rows_in: Sequence[dict]) -> None:
         for row in rows_in or []:
             rank = _rank_number(row)
             if rank is None or rank <= 0:
                 continue
-            rank = int(rank)
-            if str(rank) in table:
-                continue
-            key = str(rank)
-            current = table.get(key)
-            if current is None or _richness(row) > _richness(current):
-                table[key] = row
+            candidates.setdefault(str(int(rank)), []).append(row)
 
     for rows in batches_out:
         absorb(rows)
+
+    # 同一名次可能被好几帧读到（中间夹着 MMD杯 / TOPIC 卡帧时，模型会把它们的
+    # 「MMD杯1位」读成主榜第 1 名）。不能「先到先得」——用卡片行（`collected`）的
+    # 曲名给候选打分，选跟主榜这一名最像的那一份（#67 的整页表第 1～5 名曾整段
+    # 被 MMD 卡占掉）。
+    def _title_of(row: dict) -> str:
+        return title_match_key(core_title(str(row.get("曲名") or "")))
+
+    main_titles = [_title_of(row) for row in collected or []
+                   if not _off_table(row) and _title_of(row)]
+
+    def rebuild() -> None:
+        table.clear()
+        for key, rows_in in candidates.items():
+            # #67 复盘：MMD杯 的卡片帧偶尔也会被当成整页表读到（卡上印着「MMD杯1位」），
+            # 它们的标题一定带「MMD杯」，直接剔除；其余同号候选交给曲名打分。
+            rows_in = [row for row in rows_in
+                       if "mmd" not in str(row.get("曲名") or "").lower()
+                       or "mmd" in str(key)]
+            if not rows_in:
+                continue
+            best = max(rows_in, key=lambda row: (
+                max((_title_similarity(_title_of(row), other) for other in main_titles),
+                    default=0.0) if _title_of(row) else 0.0,
+                _richness(row)))
+            table[key] = best
+
+    rebuild()
 
     # 用户 2026-12-03（#65）：主榜 1～4 名整页表缺失 → 主榜 1 名数字整轮空着。
     # 覆盖不足时再补抽片尾帧读一轮（最多 TABLE_COVER_RETRY_GROUPS 组）。
@@ -1489,17 +1593,22 @@ def _table_pass(cfg: dict, spec: ChartSpec, index: int,
         if len(missing) > 2:
             logging.info("榜单：整页表缺第%s名，补抽片尾帧再读一轮",
                          "、".join(str(number) for number in missing[:8]))
-            tail = [item for item in frames if float(item[0]) >= 0.5] or list(frames[-80:])
-            step = max(1, len(tail) // (4 * TABLE_COVER_RETRY_GROUPS)) if tail else 1
-            retry = [tail[index] for index in range(0, len(tail), step)]
             group_size = 4
+            # 用户 2026-12-05（#67 复盘）：以前只补读 8 张片尾帧（2 组），#67 缺
+            # 9～18 名时补读完全没命中。表格是一整段连续画面，按已挑出的表帧均匀
+            # 补读（最多 TABLE_COVER_RETRY_GROUPS 组），覆盖缺口所在的那几页。
+            retry = targets if targets else [item for item in frames if float(item[0]) >= 0.5]
+            step = max(1, len(retry) // (group_size * TABLE_COVER_RETRY_GROUPS))
+            retry = [retry[index] for index in range(0, len(retry), step)]
             asked_groups = 0
             for start in range(0, min(len(retry), group_size * TABLE_COVER_RETRY_GROUPS),
                                group_size):
                 absorb(work(retry[start:start + group_size]))
                 asked_groups += 1
             if asked_groups:
+                rebuild()
                 logging.info("榜单：补读整页表%d组后读到%d行", asked_groups, len(table))
+    rebuild()
     if len(table) < TABLE_MIN_ROWS:
         if table:
             logging.info("榜单：整页表只读到%d行（少于%d行），不作为第二来源", len(table),
@@ -1541,15 +1650,38 @@ def merge_table(rows: Sequence[dict], table: Dict[str, dict]) -> Dict[str, int]:
     blocked = 0
     fields = ("得点", "再生", "评论", "收藏", "点赞", "评论权重", "收藏权重", "再生权重")
     for row in rows or []:
-        if _is_extra(row):
-            continue                                  # 番外名次与主榜撞号，不能按名次覆盖
         rank = _rank_number(row)
         if rank is None:
             continue
         source = table.get(str(int(rank)))
         if not source:
             continue
+        if _off_table(row) and not _table_row_matches(row, source):
+            # 番外 / MMD杯 / 新音源 TOPIC 的 `本周` 不是主榜名次（段内编号 / 累计编号），
+            # 默认不能按名次搬表里的数字（#67 的 Magnet 就是这样被星間飛行 的第 7 名
+            # 数字顶掉的）。**但 MMD 杯的卡本身可能被当整页表帧读到**（段内名次 1..5
+            # 与主榜 1..5 同号），标题一致就说明是同一首，允许回填。
+            continue
         if not _table_row_matches(row, source):
+            empty = not str(row.get("得点") or "").strip()
+            if not _off_table(row) and empty and source.get("得点"):
+                # 卡片这一行本身没读到数字：整页表的名次是逐页连续印出来的，
+                # 比卡片标题的 OCR 可靠，按名次补上，并在备注里留一句待核对。
+                for name in fields:
+                    value = str(source.get(name) or "").strip()
+                    if name in WEIGHT_BOUNDS:
+                        value = clean_weight(value, name)
+                    if value:
+                        row[name] = value
+                row["_表名次"] = str(int(rank))
+                note = str(row.get("备注") or "").strip()
+                row["备注"] = ("%s；数字按整页表第%d名补（曲名差异大，请核对）"
+                               % (note, int(rank))) if note else (
+                    "数字按整页表第%d名补（曲名差异大，请核对）" % int(rank))
+                logging.info("榜单：第%d名的卡片没读到数字，按整页表补（%s / %s）",
+                             int(rank), source.get("曲名"), row.get("曲名"))
+                over += 1
+                continue
             blocked += 1
             logging.info("榜单：整页表第%d名的曲名与这一行差太多（%s / %s），不按名次覆盖",
                          int(rank), source.get("曲名"), row.get("曲名"))
@@ -1598,6 +1730,22 @@ def _is_sequence(row: dict) -> bool:
     return str(row.get("角标") or "").strip().upper() in ("OP", "ED", "HISTORY")
 
 
+def _off_table(row: dict) -> bool:
+    """这一行**不在整页排名表里**吗（番外 / MMD杯 / 新音源 TOPIC / OP·ED·HISTORY）。
+
+    用户 2026-12-05（#67 复盘）：以前只挡了番外（`_is_extra()`）。MMD杯 的卡与
+    「新音源」TOPIC 卡的 `本周` 不是主榜名次（MMD 是段内 1..N，新音源是累计编号
+    137 / 143 / 241…），与主榜名次撞号时会被整页表的数字或名次搬过去：
+    新音源 Magnet 的 `本周` 137 被读成 7、又被表里第 7 名（星間飛行）的数字顶掉。
+    这些段只能信卡片读数（外加等式校验），整页表一概不碰。
+    """
+    if _is_extra(row) or _is_sequence(row):
+        return True
+    if str(row.get("小节") or "").strip():
+        return True
+    return str(row.get("角标") or "").strip().upper() == "TOPIC"
+
+
 NUMBER_FIELDS = ("得点", "再生", "评论", "收藏")
 
 
@@ -1630,19 +1778,30 @@ def _numbers_agree(left: dict, right: dict) -> bool:
     return same >= 2
 
 
-def _cards_by_rank(rows: Optional[Sequence[dict]]) -> Dict[str, dict]:
-    """卡片行按名次索引（番外 / OP / ED / HISTORY 不参与，它们与主榜表不是一回事）。"""
+def _cards_by_rank(rows: Optional[Sequence[dict]],
+                   include_off_table: bool = False) -> Dict[str, dict]:
+    """卡片行按名次索引（番外 / OP / ED / HISTORY 不参与，它们与主榜表不是一回事）。
+
+    `include_off_table` 只给整页表的**裁决**用：TOPIC 行的「本周」是新音源累计编号，
+    与主榜名次同号纯属巧合，但 #64 的回放里恰好靠它裁决掉一行噪声；其它用途保持排除。
+    """
     cards: Dict[str, dict] = {}
+    spare: Dict[str, dict] = {}
     for row in rows or []:
-        if _is_extra(row) or _is_sequence(row):
-            continue
         number = _rank_number(row)
         if number is None:
             continue
         key = str(int(number))
-        current = cards.get(key)
+        pool = spare if (_off_table(row) and include_off_table) else cards
+        if _off_table(row) and not include_off_table:
+            continue
+        current = pool.get(key)
         if current is None or _richness(row) > _richness(current):
-            cards[key] = row
+            pool[key] = row
+    for key, row in spare.items():
+        # 表外行（TOPIC / 番外 / HISTORY）只在主榜没有同号卡片时参与裁决：
+        # 它们的「本周」是新音源累计编号或段内名次，与主榜同号只是巧合。
+        cards.setdefault(key, row)
     return cards
 
 
@@ -1711,7 +1870,7 @@ def sanitize_table(table: Dict[str, dict], rule: str = "",
     """
     if not table:
         return {}
-    cards = _cards_by_rank(rows)
+    cards = _cards_by_rank(rows, include_off_table=True)
     ranked: Dict[int, dict] = {}
     for key, row in table.items():
         try:
@@ -1771,14 +1930,14 @@ def fill_from_table(rows: Sequence[dict], table: Dict[str, dict],
     fields = ("得点", "再生", "评论", "收藏", "点赞",
               "评论权重", "收藏权重", "再生权重")
     for row in rows or []:
-        if _is_sequence(row) or _is_extra(row):
-            continue                                  # 这几段本来就不写数字
         number = _rank_number(row)
         if number is None:
             continue
         source = table.get(str(int(number)))
         if not source:
             continue
+        if _off_table(row) and not _table_row_matches(row, source):
+            continue                                  # 同 `merge_table()`：标题一致才认
         if not _table_row_matches(row, source):
             blocked += 1
             logging.info("榜单：整页表第%d名的曲名与这一行差太多（%s / %s），不回填",
@@ -2035,8 +2194,8 @@ def fix_ranks_by_title(rows: Sequence[dict], table: Dict[str, dict]) -> int:
             keys[number] = key
     fixed = 0
     for row in rows or []:
-        if _is_extra(row) or _is_sequence(row):
-            continue
+        if _off_table(row):
+            continue                                  # 非主榜行的名次来自段内编号，不按表纠正
         current = _rank_number(row)
         if current is None:
             continue
@@ -2083,6 +2242,65 @@ def fix_ranks_by_title(rows: Sequence[dict], table: Dict[str, dict]) -> int:
         fixed += 1
     if fixed:
         logging.info("榜单：%d行的名次按整页排名表的曲名纠正过", fixed)
+    return fixed
+
+
+def repair_topic_ranks(rows: Sequence[dict], table: Dict[str, dict]) -> int:
+    """新音源（TOPIC）行的 `本周` 是「新音源累计编号」，卡片上常被读成一位数。
+
+    用户 2026-12-05（#67 复盘）：Magnet 的累计编号 137 被读成 7，数字又被同页的
+    第 7 名顶掉；整页表里这一行（名次 ≥20 的 TOPIC 卡画面）标题对得上，就把编号
+    和数字抄回来。TOPIC 行的编号跟主榜名次不是一个池子，所以只认「名次 ≥20」的
+    表行，且必须标题对得上，避免把主榜第 7 名的数字再搬一次。
+    """
+    if not table:
+        return 0
+    from utils import chart_playlist
+
+    fields = ("得点", "再生", "评论", "收藏", "点赞", "评论权重", "收藏权重", "再生权重")
+    fixed = 0
+    for row in rows or []:
+        if str(row.get("角标") or "").strip().upper() != TOPIC:
+            continue
+        number = _rank_number(row)
+        if number is not None and number >= 20:
+            continue                                  # 编号已经像累计编号，不动
+        mine = str(row.get("曲名") or "").strip()
+        own = title_match_key(core_title(mine))
+        if not own:
+            continue
+        best, best_score = None, 0.0
+        for key in table:
+            if int(key) < 20:
+                continue                              # TOPIC 编号不和主榜名次共用池子
+            source = table[key]
+            theirs = str(source.get("曲名") or "").strip()
+            if not theirs:
+                continue
+            score = chart_playlist.title_score(own, title_match_key(core_title(theirs)))
+            if score > best_score:
+                best, best_score = key, score
+        if best is None or best_score < 0.6:
+            continue
+        source = table[best]
+        changed = False
+        for name in fields:
+            value = str(source.get(name) or "").strip()
+            if name in WEIGHT_BOUNDS:
+                value = clean_weight(value, name)
+            if value:
+                row[name] = value
+                changed = True
+        old = row.get("本周")
+        row["本周"] = str(int(best))
+        row["_表名次"] = str(int(best))
+        note = str(row.get("备注") or "").strip()
+        extra = f"新音源编号按整页排名表由{old}改为{best}"
+        row["备注"] = f"{note}；{extra}" if note else extra
+        fixed += 1
+        logging.info("榜单：TOPIC「%s」的新音源编号按整页表由%s改为%s", mine, old, best)
+    if fixed:
+        logging.info("榜单：%d行的新音源编号按整页排名表补回", fixed)
     return fixed
 
 
@@ -2584,6 +2802,9 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 所以「卡片没读到、整页表里有」的那几行永远补不上。`align()` 之后按最终名次再补一次。
     fix_ranks_by_title(merged, table)
     fill_from_table(merged, table, rule)
+    # 用户 2026-12-05（#67 复盘）：新音源的 `本周` 是累计编号，卡片上常读成个位数
+    # （Magnet 137 读成 7），整页表里那张 TOPIC 卡画面上有正确编号和数字，补回来。
+    repair_topic_ranks(merged, table)
     # 用户 2026-12-03（根因 5 的另一半）：`_recover_ranks()` 在 `align()` 之前跑时，
     # TOPIC 曲名常常还没洗干净；align() 之后再跑一次把 219 / 169 这种名次补回来。
     _recover_ranks(merged, table)
@@ -3768,4 +3989,5 @@ __all__ = ["recognize", "skeleton_rows", "parse_reply", "parse_payload", "normal
            "BACKFILL_PROMPT", "build_backfill_prompt", "clean_last_rank",
            "TABLE_PROMPT", "verify_row", "expected_score", "repair_row", "repair_numbers",
            "merge_table", "reread_targets", "WEIGHT_BOUNDS", "SCORE_TOLERANCE",
-           "sanitize_table", "fill_from_table", "dedupe_numbers", "fix_ranks_by_title"]
+           "sanitize_table", "fill_from_table", "dedupe_numbers", "fix_ranks_by_title",
+           "repair_topic_ranks"]

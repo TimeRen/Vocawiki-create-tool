@@ -757,7 +757,7 @@ def remember_user_names(work: ChartWork) -> None:
     只记**用户真改过的**：跟程序自动算出来的 `auto_entry` / `raw_vocalist` 比，
     不一样才记 —— 这样文件里永远只有人的判断，程序升级也不会写脏。
     """
-    titles = vocalists = 0
+    titles = vocalists = multi_name = 0
     for row in work.rows or []:
         title = str(row.title or "").strip()
         entry = str(row.entry or "").strip()
@@ -771,8 +771,18 @@ def remember_user_names(work: ChartWork) -> None:
             # 就被记成 `UTAU → 某歌姬`，下一期所有 【UTAU】 视频都会带上这个错名字。
             if chart_nico.is_generic_vocalist_key(raw):
                 continue
+            # 用户 2026-12-05（#67 复盘）：只学「一个日文名 → 一个歌姬」的映射。
+            # 以前 1→N 也照记 —— 某行把误读的「重音テト」改成合唱名单后，`重音テト`
+            # 就被永久记成「穂歌Sora、LOKE、重音Teto」，之后**每一期**所有重音テト
+            # 的歌都被写成这三个人，用户每次都要手改、程序每次都再学一遍旧脏值。
+            if len(chart_nico._split_vocalist_names(final)) != 1:
+                multi_name += 1
+                continue
             if user_dict.remember_vocalist(raw, final):
                 vocalists += 1
+    if multi_name:
+        logging.info("用户词典：%d条「一个日文名对多个歌姬」的手填没记（会把整期歌姬写错）",
+                     multi_name)
     if titles or vocalists:
         logging.info("已把手填的名字记进%s（曲名%d条、歌姬%d条）",
                      user_dict.path().name, titles, vocalists)

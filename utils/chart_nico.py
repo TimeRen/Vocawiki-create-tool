@@ -1003,6 +1003,11 @@ def vocalist_lookup() -> Dict[str, str]:
             for key, value in source.items():
                 if _is_generic_vocalist_key(key) or _is_generic_vocalist_key(value):
                     continue
+                # 用户 2026-12-05（#67 复盘）：「一个名字对多个歌姬」的旧映射是脏数据
+                # （`重音テト: 穂歌Sora、LOKE、重音Teto` 这种），不能当歌姬表用，
+                # 否则每一期重音テト 的行都会被写成这三个人。
+                if len(_split_vocalist_names(value)) > 1:
+                    continue
                 table.setdefault(title_match_key(key), value)
                 table.setdefault(title_match_key(value), value)
         for japanese, chinese in EXTRA_VOCALIST_ALIASES.items():

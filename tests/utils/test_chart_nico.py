@@ -918,6 +918,23 @@ class VocalistNameTest(unittest.TestCase):
         finally:
             cn.reset_vocalist_cache()
 
+    def test_multi_name_user_dict_values_are_ignored(self):
+        """用户 2026-12-05（#67 复盘）：`重音テト: 穂歌Sora、LOKE、重音Teto` 是脏数据。
+
+        手改一次合唱名单就会被 learn 成「一个日文名 → 多个歌姬」，之后每一期
+        所有重音テト 的歌都被写成这三个人。这种值不能进歌姬表。
+        """
+        fake = {"vocalists": {"重音テト": "穂歌Sora、LOKE、重音Teto",
+                              "和音マコ": "和音Mako"}, "titles": {}}
+        try:
+            with mock.patch.object(cn.user_dict, "load", return_value=fake):
+                cn.reset_vocalist_cache()
+                table = cn.vocalist_lookup()
+                self.assertNotIn("穂歌Sora", table.get("重音テト", ""))
+                self.assertEqual("和音Mako", table.get("和音マコ"))
+        finally:
+            cn.reset_vocalist_cache()
+
     def test_two_space_separated_producers_use_the_site_separator(self):
         """#65：`ひいな アボカドP` → `ひいな、アボカドP`；英文名不能动。"""
         self.assertEqual("ひいな、アボカドP", cn.clean_producer("ひいな アボカドP"))

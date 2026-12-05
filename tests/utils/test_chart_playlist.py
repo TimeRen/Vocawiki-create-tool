@@ -470,15 +470,19 @@ class Assign65Test(unittest.TestCase):
         self.assertEqual("6", by_id["sm9560744"]["本周"])
 
     def test_a_row_whose_title_does_not_match_is_blocked_not_adopted(self):
-        """以前标题对不上只 log 一句还照用；现在记 stat['blocked'] 后留空。"""
+        """标题对不上、又有多张带数字的卡时不能乱认：记 stat['blocked'] 后留空。
+
+        （2026-12-05 #67 修订：名次唯一、且只有一张带数字的卡时会认——见
+        `RankNumberInheritanceTest`；这里保留「有歧义仍留空」的保护。）
+        """
         items = [item("sm9510167", "Pane dhiria", cp.MAIN, 6)]
-        rows = [{"本周": "6", "曲名": "まったく別の曲", "得点": "1771"}]
+        rows = [{"本周": "6", "曲名": "まったく別の曲", "得点": "1771"},
+                {"本周": "6", "曲名": "さらに別の曲", "得点": "99"}]
         merged, stat = cp.align(rows, items, 20)
-        self.assertEqual(1, len(stat["blocked"]))
-        self.assertEqual("まったく別の曲", stat["blocked"][0]["row"])
+        self.assertEqual(2, len(stat["blocked"]))
         self.assertEqual("Pane dhiria", merged[0]["曲名"])
         self.assertNotIn("得点", merged[0])
-        self.assertEqual(["まったく別の曲"], stat["dropped"])
+        self.assertEqual(2, len(stat["dropped"]))
 
     def test_extra_ranks_are_paired_by_rank_not_by_the_ocr_title(self):
         """番外 2/3/4 位：OCR 曲名被写成邻卡名字时，段内名次优先仍要配回自己的数字。"""
@@ -542,13 +546,14 @@ class Assign65Test(unittest.TestCase):
             {"本周": "9", "曲名": "まったく別の曲", "得点": "2199"},
         ]
         plan = cp.assign(items, rows)
-        self.assertNotIn(0, plan)
+        # 2026-12-05（#67）：主榜名次唯一、这张卡又读到了数字 → 认它（但绝不认番外那张）。
+        self.assertEqual([rows[1]], plan[0])
         self.assertEqual([rows[0]], plan[1])
         merged, stat = cp.align(rows, items, 20)
         by_title = {row["曲名"]: row for row in merged}
-        self.assertNotIn("得点", by_title["ラビリンス"])
+        self.assertEqual("2199", by_title["ラビリンス"]["得点"])
         self.assertEqual("1646", by_title['UTAU事件簿-All Starts are the "M"-']["得点"])
-        self.assertEqual(1, len(stat["blocked"]))
+        self.assertEqual(1, len(stat["adopted"]))
 
     def test_a_row_with_another_sections_badge_is_not_matched_by_rank(self):
         """候选池还要排除带别段角标（TOPIC / PICKUP / …）的行。"""
@@ -593,6 +598,68 @@ class CandidateTitleTest(unittest.TestCase):
         self.assertEqual("中二病賛歌", items[0]["title"])
         self.assertEqual("憑歌ルク", items[0]["vocalist"])
         self.assertEqual(cp.TOPIC, items[0]["candidate"])
+
+
+class MergeRowsTest(unittest.TestCase):
+    """用户 2026-12-05（#67 复盘）：卡片行与整页表行并成一行时，表后备行说了算。
+
+    #67 的 Magnet：卡片行读到 `本周 7` + 星間飛行 的 2022/160/16，整页表行是
+    `本周 137` + 正确的 216/171/6/2。以前 `_merge_rows()` 按「先到非空」合并，
+    错的卡片数字赢了 —— 条目里 Magnet 一直是错的，用户每次手改。
+    """
+
+    def test_table_backed_row_wins_numbers_and_rank(self):
+        card = {"曲名": "Magnet", "本周": "7", "得点": "2022", "评论": "160"}
+        table_row = {"曲名": "Magnet", "本周": "137", "得点": "216", "再生": "171",
+                     "_表名次": "137"}
+        merged = cp._merge_rows([card, table_row])
+        self.assertEqual("216", merged["得点"])
+        self.assertEqual("171", merged["再生"])
+        self.assertEqual("137", merged["本周"])
+
+    def test_unrelated_table_row_does_not_override(self):
+        card = {"曲名": "Magnet", "本周": "7", "得点": "2022"}
+        table_row = {"曲名": "星間飛行", "本周": "7", "得点": "2022", "_表名次": "7"}
+        merged = cp._merge_rows([card, table_row])
+        self.assertEqual("7", merged["本周"])
+
+
+class RankNumberInheritanceTest(unittest.TestCase):
+    """#67（2026-12-05）：卡片标题读花、名次却对得上时，数字不能整行丢掉。
+
+    用户每次都要手补 6/8/11/19/20 名——这些行的卡在画面里读成了 `m.u.` /
+    `11話 ｢氷河期｣` / `空` / `ヨーグルト` / `spiritus`，与播放列表标题核对不过，
+    `assign()` 跳过 → 数字丢失。
+    """
+
+    def test_card_with_numbers_is_adopted_when_rank_is_unambiguous(self):
+        items = [item("sm9675262", "m.u.", cp.MAIN, 6)]
+        rows = [{"本周": "6", "曲名": "m.u."},
+                {"本周": "6", "曲名": "【蟹音ぱん。連続音】m.u.【波音リツ強連続音】",
+                 "得点": "2132", "再生": "1014", "评论": "19", "收藏": "55"}]
+        merged, stat = cp.align(rows, items)
+        row = [r for r in merged if r["id"] == "sm9675262"][0]
+        self.assertEqual("2132", row.get("得点"))
+        self.assertEqual("1014", row.get("再生"))
+        self.assertEqual(1, len(stat.get("adopted") or []))
+
+    def test_two_numbered_cards_are_not_adopted(self):
+        """同名列有两张带数字的卡 → 不知道哪张是真的，宁可留空让人核对。"""
+        items = [item("sm9675262", "m.u.", cp.MAIN, 6)]
+        rows = [{"本周": "6", "曲名": "m.u."},
+                {"本周": "6", "曲名": "甲の曲", "得点": "2132"},
+                {"本周": "6", "曲名": "乙の曲", "得点": "99"}]
+        merged, stat = cp.align(rows, items)
+        row = [r for r in merged if r["id"] == "sm9675262"][0]
+        self.assertFalse(str(row.get("得点") or "").strip())
+        self.assertFalse(stat.get("adopted") or [])
+
+    def test_adoption_needs_a_unique_playlist_rank(self):
+        """同一个名次在播放列表里出现两次（数据脏）→ 不认。"""
+        items = [item("sm1", "A", cp.MAIN, 6), item("sm2", "B", cp.MAIN, 6)]
+        rows = [{"本周": "6", "曲名": "A"}, {"本周": "6", "曲名": "B", "得点": "10"}]
+        merged, stat = cp.align(rows, items)
+        self.assertFalse(stat.get("adopted") or [])
 
 
 class MmdCupTest(unittest.TestCase):

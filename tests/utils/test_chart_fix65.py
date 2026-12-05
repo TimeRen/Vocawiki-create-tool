@@ -126,11 +126,16 @@ class TableIdentityTest(unittest.TestCase):
     """整页表覆盖/回填必须先核对曲名，别把邻行的数字搬过来。"""
 
     def test_merge_table_skips_a_row_with_a_different_title(self):
+        """#65：标题不一致时不能**覆盖**已有数字；#67（2026-12-05）补：行里一个数字都
+        没有时允许按名次补上，但必须写备注待核对（#67 的 6/8/11/19/20 名就靠这个）。"""
         row = {"本周": "6", "曲名": "Pane dhiria"}
+        numbered = {"本周": "6", "曲名": "Pane dhiria", "得点": "2811"}
         table = {"6": {"曲名": "重音テト", "得点": "1771", "再生": "1144",
                        "评论": "50", "收藏": "29", "评论权重": "0.95"}}
-        cr.merge_table([row], table)
-        self.assertNotIn("得点", row)
+        cr.merge_table([row, numbered], table)
+        self.assertEqual("1771", row.get("得点"))
+        self.assertIn("数字按整页表第6名补", str(row.get("备注") or ""))
+        self.assertEqual("2811", numbered["得点"], "已有数字的行不许被别条曲子的表行覆盖")
 
     def test_merge_table_still_overrides_when_titles_match(self):
         row = {"本周": "9", "曲名": "ラビリンス"}
