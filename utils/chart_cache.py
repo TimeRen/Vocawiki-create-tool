@@ -111,13 +111,34 @@ def row_count(payload: Optional[dict]) -> int:
     return len(rows) if isinstance(rows, list) else 0
 
 
+def _playlist_has_labels(payload: Optional[dict]) -> bool:
+    """播放列表里至少有一条带段/名次/角标/候选的条目。
+
+    第 67 期（`blog-entry-544.html`）的页面是 `</iframe><br>1位<br><br><iframe …>`，
+    旧解析器把 54 条全读成空白，缓存里只剩两条被误补成 OP/ED 的行。这种缓存即使
+    版本号对也不能再问「要不要沿用」，否则用户点沿用还是只得到 OP/ED。
+    少于 8 条的列表不在这里判断（正常一期至少 8 条，短列表可能是手工/旧数据）。
+    """
+    playlist = (payload or {}).get("playlist")
+    if not isinstance(playlist, list):
+        return True
+    items = [item for item in playlist if isinstance(item, dict)]
+    if len(items) < 8:
+        return True
+    return any(str(item.get(name) or "").strip()
+               for item in items
+               for name in ("rank", "badge", "candidate", "section"))
+
+
 def is_usable(payload: Optional[dict]) -> bool:
-    """有行数据、且是当前版本的缓存，才值得问「要不要沿用」。
+    """有行数据、且是当前版本、播放列表确实解析出标签的缓存，才值得问「要不要沿用」。
 
     旧版本的缓存（例如 2026-11-16 那份 109 行、一个角标都没有的）直接当没有 ——
     否则用户点「沿用上次结果」会以为新版本还有老毛病。
     """
     if row_count(payload) <= 0:
+        return False
+    if not _playlist_has_labels(payload):
         return False
     return int((payload or {}).get("version") or 0) == CACHE_VERSION
 

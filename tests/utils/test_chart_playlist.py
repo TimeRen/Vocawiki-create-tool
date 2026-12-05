@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from utils import chart_playlist as cp
+from utils import chart_playlist as cp, chart_recognize as cr
 
 # FC2 播放列表页的真实结构：每条形如
 #   <iframe …><a href="…/watch/sm1">【ニコニコ動画】标题</a></iframe>　1位<br>
@@ -120,6 +120,89 @@ class ParsePlaylistTest(unittest.TestCase):
         self.assertEqual("重音Teto", self.by_id["nm8753537"]["vocalist"])
 
 
+# 第 67 期（blog-entry-544.html）是 `</a></iframe><br>1位<br><br><iframe …>`：
+# 两个 <br> 会把旧的「取第二个标签之后」那截吃空，必须先把整段标签去掉再交给 label_of()。
+def entry_544(video_id, title, label):
+    return ('<iframe width="312" height="176" '
+            'src="http://ext.nicovideo.jp/thumb/%s" scrolling="no" '
+            'style="border:solid 1px #CCC;" frameborder="0">'
+            '<a href="http://www.nicovideo.jp/watch/%s">【ニコニコ動画】%s</a>'
+            '</iframe><br>%s<br><br>' % (video_id, video_id, title, label))
+
+
+MARKUP_544 = "\n".join([
+    entry_544("sm9758056", "花になる", "1位"),
+    entry_544("sm9704573", "ハイパーチョコクリスピーガール", "2位"),
+    entry_544("sm9631664", "slight light", "3位"),
+])
+
+
+def markup_544_all():
+    """第 67 期 54 条的等价结构：主榜20 / PICKUP5 / 番外7 / MMD5 / TOPIC10 / HISTORY5 / OP1 / ED1。"""
+    parts = []
+    for rank in range(1, 21):
+        parts.append(entry_544("sm%d" % (1000 + rank), "主榜曲%d" % rank, "%d位" % rank))
+    for index in range(5):
+        parts.append(entry_544("nm%d" % (2000 + index), "ピックアップ%d" % index, "ピックアップ曲"))
+    for index in range(7):
+        parts.append(entry_544("sm%d" % (3000 + index), "番外曲%d" % (index + 1),
+                               "番外ランキング%d位" % (index + 1)))
+    for index in range(5):
+        parts.append(entry_544("sm%d" % (4000 + index), "MMD曲%d" % (index + 1),
+                               "MMD杯%d位" % (index + 1)))
+    for index in range(10):
+        parts.append(entry_544("sm%d" % (5000 + index), "トピック%d" % index, "新音源"))
+    for index in range(5):
+        parts.append(entry_544("sm%d" % (6000 + index), "ヒストリー%d" % (index + 1),
+                               "ヒストリー%d位" % (index + 1)))
+    parts.append(entry_544("nm7001", "オープニング曲", "オープニング曲"))
+    parts.append(entry_544("sm7002", "エンディング曲", "エンディング曲"))
+    return "\n".join(parts)
+
+
+class ParsePlaylist544Test(unittest.TestCase):
+    def test_br_between_iframe_and_label(self):
+        by_id = {item["video_id"]: item for item in cp.parse_playlist(MARKUP_544)}
+        self.assertEqual(1, by_id["sm9758056"]["rank"])
+        self.assertEqual(2, by_id["sm9704573"]["rank"])
+        self.assertEqual(3, by_id["sm9631664"]["rank"])
+        self.assertEqual(cp.MAIN, by_id["sm9758056"]["section"])
+        self.assertEqual("", by_id["sm9758056"]["badge"])
+
+    def test_all_54_items_have_a_label(self):
+        items = cp.parse_playlist(markup_544_all())
+        self.assertEqual(54, len(items))
+        unlabelled = [item for item in items
+                      if not item["section"] and item["rank"] is None
+                      and not item["badge"] and not item["candidate"]]
+        self.assertEqual([], unlabelled)
+        self.assertEqual(20, sum(1 for item in items
+                                 if item["section"] == cp.MAIN and isinstance(item["rank"], int)
+                                 and not item["badge"] and not item["candidate"]))
+        self.assertEqual(5, sum(1 for item in items if item["badge"] == cp.PICKUP))
+        self.assertEqual(7, sum(1 for item in items if item["section"] == cp.EXTRA))
+        self.assertEqual(5, sum(1 for item in items if item["section"] == cp.MMD))
+        self.assertEqual(10, sum(1 for item in items if item["candidate"] == cp.TOPIC))
+        self.assertEqual(5, sum(1 for item in items if item["badge"] == cp.HISTORY))
+        self.assertEqual(1, sum(1 for item in items if item["badge"] == cp.OP))
+        self.assertEqual(1, sum(1 for item in items if item["badge"] == cp.ED))
+        self.assertEqual(list(range(1, 21)), sorted(
+            item["rank"] for item in items
+            if item["section"] == cp.MAIN and isinstance(item["rank"], int)
+            and not item["badge"] and not item["candidate"]))
+        self.assertEqual({}, cp._tail_op_ed(items))
+
+    def test_skeleton_keeps_main_extra_and_mmd_ranks(self):
+        items = cp.parse_playlist(markup_544_all())
+        rows = cr.skeleton_rows(items, 20)
+        self.assertEqual(54, len(rows))
+        for row in rows:
+            if row.get("小节") in (cp.EXTRA, cp.MMD):
+                self.assertTrue(row.get("本周"), row)
+            elif not row.get("角标") and not row.get("备注"):
+                self.assertTrue(row.get("本周"), row)
+
+
 def item(video_id, title, section=cp.MAIN, rank=None, badge="", candidate=""):
     return {"video_id": video_id, "raw_title": title, "title": title, "vocalist": "",
             "section": section, "rank": rank, "badge": badge, "candidate": candidate}
@@ -146,6 +229,14 @@ class AlignTest(unittest.TestCase):
 
     def test_a_single_trailing_item_is_not_turned_into_op(self):
         items = [item("sm1", "冠軍曲", cp.MAIN, 1), item("sm2", "解析失败的一首")]
+        rows, stat = cp.align([], items, 20)
+        self.assertEqual([], list(stat["tail_badges"]))
+        self.assertEqual(["sm1"], [row["id"] for row in rows])
+
+    def test_too_many_unlabelled_tail_items_are_not_guessed_as_op_ed(self):
+        # 第 67 期整页 54 条没标签时，旧逻辑把前两条误补成 OP/ED；4 条以上应当放弃兜底。
+        items = [item("sm1", "冠軍曲", cp.MAIN, 1)]
+        items += [item("sm%d" % index, "解析失败%d" % index) for index in range(2, 6)]
         rows, stat = cp.align([], items, 20)
         self.assertEqual([], list(stat["tail_badges"]))
         self.assertEqual(["sm1"], [row["id"] for row in rows])

@@ -180,14 +180,16 @@ def split_candidate_title(raw: str) -> Tuple[str, str]:
 def _tail_label(text: str, start: int) -> Dict[str, object]:
     """锚点后面那段（`</iframe>　番外ランキング3位<br>`）里的那行小字 → 段 / 名次 / 角标。
 
-    标签夹在「`</iframe>`」和下一个标签之间，所以取「第一个标签之后、第二个标签之前」那截。
+    标签夹在「当前条目的 `</iframe>`」和「下一条目的 `<iframe>`」之间。第 67 期
+    （`blog-entry-544.html`）是 `</iframe><br>1位<br><br><iframe …>`，两个 `<br>`
+    就把「第二个标签之前」那截吃空了，所以这里改成先截到下一个 `<a` / `<iframe`，
+    再把整段标签去掉、反转义，交给 `label_of()` 认。
     """
     tail = str(text or "")[start:start + TAIL_LEN]
     tail = tail.split("<a", 1)[0]                     # 只看这一条自己的尾巴
-    parts = re.split(r"<[^>]*>", tail, maxsplit=2)
-    if len(parts) > 1:
-        return label_of(parts[1])
-    return label_of(re.sub(r"(?s)<[^>]+>", " ", tail))
+    tail = re.split("<iframe", tail, maxsplit=1, flags=re.I)[0]  # 别把下一条的 iframe 属性当前缀
+    plain = html_module.unescape(re.sub(r"(?s)<[^>]+>", "\n", tail))
+    return label_of(plain)
 
 
 def parse_playlist(markup: str) -> List[dict]:
@@ -379,6 +381,11 @@ def _tail_op_ed(items: Sequence[dict]) -> Dict[int, str]:
             break
         tail.append(index)
     if len(tail) < len(TAIL_BADGES):
+        return {}
+    if len(tail) > len(TAIL_BADGES) + 1:
+        # 正常一期尾部最多 OP/ED 两条、再带一条对不上的（#62）；4 条以上全没标注，
+        # 基本是整页标签都没解析出来（#67 的 54 条），不能再把开头两条误当成 OP/ED。
+        logging.warning("播放列表尾部有%d条没有标注，疑似整页标签没解析出来，不再补 OP/ED", len(tail))
         return {}
     tail.reverse()
     return {index: TAIL_BADGES[position] for position, index in enumerate(tail[:len(TAIL_BADGES)])}

@@ -68,6 +68,23 @@ class CacheTest(unittest.TestCase):
         chart_cache.save(SPEC, 52, Work([]))
         self.assertFalse(chart_cache.is_usable(chart_cache.load(SPEC, 52)))
 
+    def test_all_unlabelled_playlist_cache_is_not_reused(self):
+        # 第 67 期：54 条全没标签，缓存里只剩两条被误补的 OP/ED，不能再问「要不要沿用」。
+        payload = {"version": chart_cache.CACHE_VERSION,
+                   "rows": [{"rank": "OP", "title": "花になる"},
+                            {"rank": "ED", "title": "ハイパーチョコクリスピーガール"}],
+                   "playlist": [{"video_id": "sm%d" % index, "section": "", "rank": None,
+                                 "badge": "", "candidate": ""} for index in range(54)]}
+        self.assertFalse(chart_cache.is_usable(payload))
+        payload["playlist"][0]["rank"] = 1
+        self.assertTrue(chart_cache.is_usable(payload), "只要有一条标签就仍可沿用")
+
+    def test_short_unlabelled_playlist_is_still_usable(self):
+        payload = {"version": chart_cache.CACHE_VERSION, "rows": [{"rank": "1"}],
+                   "playlist": [{"video_id": "sm%d" % index, "section": "", "rank": None,
+                                 "badge": "", "candidate": ""} for index in range(7)]}
+        self.assertTrue(chart_cache.is_usable(payload))
+
     def test_old_version_cache_is_not_reused(self):
         """识别口径改过之后，旧缓存（2026-11-16 那份 109 行、零角标）不能再「沿用」。"""
         chart_cache.save(SPEC, 52, Work([Row("1", "Lilium")]))
