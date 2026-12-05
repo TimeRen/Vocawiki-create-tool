@@ -385,7 +385,7 @@ def _tail_op_ed(items: Sequence[dict]) -> Dict[int, str]:
     if len(tail) > len(TAIL_BADGES) + 1:
         # 正常一期尾部最多 OP/ED 两条、再带一条对不上的（#62）；4 条以上全没标注，
         # 基本是整页标签都没解析出来（#67 的 54 条），不能再把开头两条误当成 OP/ED。
-        logging.warning("播放列表尾部有%d条没有标注，疑似整页标签没解析出来，不再补 OP/ED", len(tail))
+        logging.warning("播放列表尾部有%d条没有标注，疑似整页标签没解析出来，不再补OP/ED", len(tail))
         return {}
     tail.reverse()
     return {index: TAIL_BADGES[position] for position, index in enumerate(tail[:len(TAIL_BADGES)])}
