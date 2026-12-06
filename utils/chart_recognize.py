@@ -1748,6 +1748,8 @@ def _scan_card_layouts(frames: Sequence[Tuple[float, bytes]],
             continue
         wanted.discard(id(item))
         row: dict = dict(numbers)
+        if video_id:
+            row["id"] = video_id
         row["本周"] = str(item.get("rank") or "").strip()
         row["曲名"] = str(item.get("title") or item.get("raw_title") or "")
         row[FRAME_KEY] = "%.3f" % float(position)
@@ -1765,6 +1767,52 @@ def _scan_card_layouts(frames: Sequence[Tuple[float, bytes]],
     if rows:
         logging.info("卡片版式扫描：补读到%d张卡片的数字", len(rows))
     return rows
+
+
+
+def _apply_layout_rows(rows: List[dict], layout_rows: Sequence[dict]) -> int:
+    """卡片版式扫描读到的行 → 直接写进识别结果。
+
+    用户 2026-12-06（#68）：rank15「ココロ」的卡标题被读成「コロコロ」，那一行在
+    `merge()` 阶段就被当成「不在官方播放列表里」丢掉了；版式扫描明明读到了
+    sm9797821 的数字，却只能再生成一条行交给 align 猜，猜不回来就白扫。这里按
+    画面编号 / 主榜名次直接并进已生成的行（只补空字段），扫到的行不会再丢。
+    """
+    if not rows or not layout_rows:
+        return 0
+    applied = 0
+    for scanned in layout_rows:
+        wanted = {name: scanned.get(name)
+                  for name in ("得点", "再生", "评论", "收藏", "评论权重")}
+        if not str(wanted.get("得点") or "").strip():
+            continue
+        number = str(scanned.get("本周") or "").strip()
+        video_id = str(scanned.get("id") or "").strip().lower()
+        target: Optional[dict] = None
+        for row in rows:
+            if video_id and str(row.get("id") or "").strip().lower() == video_id:
+                target = row
+                break
+        if target is None:
+            for row in rows:
+                if (str(row.get("小节") or "").strip()
+                        or _off_table(row)):
+                    continue
+                if str(row.get("本周") or "").strip() != number:
+                    continue
+                if str(row.get("得点") or "").strip():
+                    continue
+                target = row
+                break
+        if target is None:
+            continue
+        for name, value in wanted.items():
+            if value and not str(target.get(name) or "").strip():
+                target[name] = value
+        applied += 1
+    if applied:
+        logging.info("卡片版式扫描：%d张卡片的数字直接并进识别结果", applied)
+    return applied
 
 
 def _fill_missing_by_layout(rows: Sequence[dict],
@@ -1789,7 +1837,12 @@ def _fill_missing_by_layout(rows: Sequence[dict],
         return []
 
     logging.info("卡片版式扫描：%d张主榜卡片这轮没读到数字，开始用固定版式补读", len(missing))
+    logging.info("卡片版式扫描：缺数字的名次%s",
+                 "、".join(str(item.get("rank") or "") for item in missing))
     started = time.time()
+    # 用户 2026-12-06（#68 复盘）：固定 90 秒扫不完 5 张卡（每张要两次 OCR、还要扫掉
+    # 不命中的帧），名次唯一的卡就永远补不上。按缺卡数量放宽一点，上限 4 分钟。
+    total_budget = min(240.0, CARD_SCAN_DEADLINE + 20.0 * max(0, len(missing) - 2))
     found: List[dict] = []
 
     def near_frames(source: Sequence[Tuple[float, bytes]]) -> List[Tuple[float, bytes]]:
@@ -1838,7 +1891,7 @@ def _fill_missing_by_layout(rows: Sequence[dict],
                 not in {str(row.get("曲名") or "") for row in found}]
         if not left or not candidates:
             continue
-        budget = max(0.0, CARD_SCAN_DEADLINE - (time.time() - started))
+        budget = max(0.0, total_budget - (time.time() - started))
         if budget <= 0:
             break
         found.extend(_scan_card_layouts(candidates, left, deadline=budget))
@@ -1849,7 +1902,7 @@ def _fill_missing_by_layout(rows: Sequence[dict],
             not in {str(row.get("曲名") or "") for row in found}]
     if left:
         for candidates, stride in ((frames, 4), (alt_frames, 6)):
-            budget = max(0.0, CARD_SCAN_DEADLINE - (time.time() - started))
+            budget = max(0.0, total_budget - (time.time() - started))
             if budget <= 0 or not candidates:
                 break
             found.extend(_scan_card_layouts(list(candidates)[::stride], left,
@@ -3287,9 +3340,9 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 用固定版式扫右侧数值列把数字读回来；身份靠底部条印的 sm 编号对播放列表，不依赖
     # 读不稳的艺术字名次。只在「播放列表里有卡还没读到数字」时才启动，避免日常白扫。
     layout_rows = _fill_missing_by_layout(collected, frames, alt_frames or (), playlist_items)
-    if layout_rows:
-        collected.extend(layout_rows)
     merged = merge(_apply_badges(collected, badge_hits))
+    if layout_rows:
+        _apply_layout_rows(merged, layout_rows)
     # 先按画面位置认 TOPIC，再丢「新音源 / History」：模型常把 TOPIC 段的卡片标成「新音源」，
     # 先丢的话它们就再也进不来了（用户 2026-11-16：「TOPIC 这几首都要加进条目里」）。
     merged, topic_count = _apply_topic_window(merged)

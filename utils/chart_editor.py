@@ -390,6 +390,52 @@ class ProgressReporter:
         self._notify(text)
 
 
+def _missing_data_note(work: ChartWork) -> str:
+    """把「没找到稿件 / 画面没读到数字」的行写进页面「杂谈」，用户一眼知道要补哪几行。
+
+    用户 2026-12-06（#68）：行里的「备注」是内部字段，不会出现在页面上，用户只能看到
+    一行没有链接、没有数字的空行，不知道是没法找还是没读到。
+    """
+    lines: List[str] = []
+    for row in work.rows or []:
+        rank = str(row.rank or "").strip()
+        if rank in ("OP", "ED"):
+            continue
+        title = str(row.title or "").strip() or "（曲名没读到）"
+        if not str(row.video_id or "").strip():
+            lines.append(f"* 第{rank or '？'}名 {title}：没找到稿件编号")
+        elif not str(row.score or "").strip() and str(row.badge or "").upper() not in ("HISTORY", "OP", "ED"):
+            lines.append(f"* 第{rank or '？'}名 {title}：画面里没读到数字")
+    if not lines:
+        return ""
+    return "下面几行这次没读到数据，需要手补：\n" + "\n".join(lines)
+
+
+def _write_draft(work: ChartWork) -> Optional[Path]:
+    """识别完先落一份「（草稿）」：中途关掉程序 / 后面步骤出错时，至少还有一份能改的文本。
+
+    用户 2026-12-06（#68）：第二轮补全到一半被中断，既没有最终条目也没有任何文件，
+    只能重跑。草稿和正式条目分开命名，不会覆盖最终产物。
+    """
+    try:
+        content = chart_wikitext.render(work)
+    except Exception as error:               # noqa: BLE001 - 草稿写不出来不该影响主流程
+        logging.warning("写草稿失败（渲染出错）：%s", error)
+        return None
+    if is_empty(str(content).strip()):
+        return None
+    folder = get_output_path()
+    path = Path(folder).joinpath(f"{safe_filename(work.title)}（草稿）.wikitext")
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    except OSError as error:
+        logging.warning("写草稿失败：%s", error)
+        return None
+    logging.info("草稿已写出：%s（%d行）", path, len(work.rows))
+    return path
+
+
 def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
                  reuse=None) -> Optional[ChartWork]:
     """找视频 → 抽帧 → 识别 → 补齐每条数据。识别不出名次也照样返回（表格里手填）。
@@ -600,7 +646,12 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
         work.bilibili = find_bilibili(spec, index,
                                       previous=str((cached or {}).get("bilibili") or ""))
     mark("收尾", phase)
+    missing_note = _missing_data_note(work)
+    if missing_note:
+        work.notes = f"{work.notes}\n{missing_note}" if str(work.notes or "").strip() else missing_note
+        logging.info("杂谈里已列出%d行没读到数据的行", missing_note.count("\n* ") + 1)
     chart_cache.save(spec, index, work)
+    _write_draft(work)
     # 一条「耗时账」：下次再问「为什么慢」，看这一行就知道钱花在哪
     logging.info("本轮耗时：%s（共%.0f秒）",
                  " / ".join(f"{name}{value:.0f}s" for name, value in spent.items()),

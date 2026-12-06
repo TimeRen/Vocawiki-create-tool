@@ -1548,6 +1548,16 @@ class MmdSectionTest(unittest.TestCase):
 
 
 class CardLayoutTest(unittest.TestCase):
+
+    def test_layout_numbers_are_applied_to_an_existing_row(self):
+        rows = [{"曲名": "心", "本周": "15", "小节": "", "角标": ""}]
+        scanned = [{"id": "sm9797821", "本周": "15", "得点": "1245", "再生": "851",
+                    "评论": "36", "收藏": "18", "评论权重": "0.94"}]
+        applied = cr._apply_layout_rows(rows, scanned)
+        self.assertEqual(1, applied)
+        self.assertEqual("1245", rows[0]["得点"])
+        self.assertEqual("851", rows[0]["再生"])
+
     """卡片版式扫描与「用画面编号改正名次」（用户 2026-12-06 的三件事之一）。"""
 
     ITEMS = [

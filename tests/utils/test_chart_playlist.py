@@ -743,5 +743,85 @@ class MmdCupTest(unittest.TestCase):
         self.assertEqual(31874, merged[0]["得点"])     # 补空字段时原值类型保留
 
 
+class TopicDuplicateCardTest(unittest.TestCase):
+    """#68（2026-12-06）：同一首 TOPIC 曲被读成两个曲名时，不能多补一行影子行。"""
+
+    def test_an_empty_topic_placeholder_is_dropped_when_the_song_is_already_there(self):
+        rows = [{"曲名": "自作音源で「ワールドイズマイン」カバー", "本周": "113",
+                 "角标": cp.TOPIC, "id": "sm9826598", "得点": "208"},
+                {"曲名": "World is mine", "本周": "113", "角标": cp.TOPIC,
+                 "备注": "TOPIC名次没读到，请手填"}]
+        items = [{"video_id": "sm9826598", "title": "自作音源で「ワールドイズマイン」カバー",
+                  "candidate": cp.TOPIC}]
+        dropped = cp._prune_topic_placeholders(rows, items)
+        self.assertEqual(1, dropped)
+        self.assertEqual(1, len(rows))
+        self.assertEqual("208", rows[0]["得点"])
+
+    def test_a_duplicate_topic_card_merges_into_the_existing_row(self):
+        items = [item("sm9821847", "自己音源に☆宿命☆を歌わせてみた", candidate=cp.TOPIC),
+                 item("sm9714253", "矢島美容室", cp.MAIN, 6)]
+        rows = [
+            {"本周": "97", "曲名": "自己音源に☆宿命☆を歌わせてみた", "角标": cp.TOPIC,
+             "得点": 230, "再生": 124, "评论": 7, "收藏": 5},
+            # 同一张卡另一批读成「☆歌を…」：以前会再补一行（无 id → 补全报「没找到稿件」）
+            {"本周": "97", "曲名": "自己音源に☆宿命☆歌を歌わせてみた", "角标": cp.TOPIC},
+        ]
+        merged, stat = cp.align(rows, items)
+        topics = [row for row in merged if row.get("角标") == "TOPIC"]
+        self.assertEqual(1, len(topics), "同一首 TOPIC 曲只应一行")
+        self.assertEqual("sm9821847", topics[0]["id"])
+        self.assertEqual(230, topics[0]["得点"])
+        self.assertEqual([], stat["kept_topic"], "重复卡不能再补成新行")
+        self.assertEqual([], stat["dropped_topic"])
+
+    def test_a_topic_card_with_a_main_rank_and_no_candidate_is_dropped(self):
+        """名次落在主榜号码、又对不上任何「新音源」候选的 TOPIC 卡是误读（#68 的「手描きは者ニー卿」）。"""
+        items = [item("sm9714253", "矢島美容室", cp.MAIN, 6),
+                 item("nm9826598", "自作音源で「ワールドイズマイン」カバー",
+                      candidate=cp.TOPIC)]
+        rows = [{"本周": "5", "曲名": "手描きは者ニー卿", "角标": cp.TOPIC}]
+        merged, stat = cp.align(rows, items)
+        self.assertEqual([], [row for row in merged if row["曲名"] == "手描きは者ニー卿"])
+        self.assertEqual(["手描きは者ニー卿"], stat["dropped_topic"])
+
+
+class MainRankGarbledCardTest(unittest.TestCase):
+    """#68 rank15「ココロ」：卡片标题读成「コロコロ」，名次唯一、数字过等式 → 认它。"""
+
+    def test_a_single_garbled_card_is_adopted_by_its_unique_rank(self):
+        items = [item("sm9797821", "ココロ", cp.MAIN, 15)]
+        rows = [{"本周": "15", "曲名": "【MMD】重音テト、欲音ルコ、波音リツ、櫻歌ミコで「コロコロ」",
+                 "得点": "1245", "再生": "851", "评论": "36", "收藏": "18",
+                 "评论权重": "0.94"}]
+        merged, stat = cp.align(rows, items)
+        row = merged[0]
+        self.assertEqual("1245", row["得点"])
+        self.assertEqual("851", row["再生"])
+        self.assertTrue(stat.get("adopted") or "按名次并数字" in str(row.get("备注") or ""))
+
+
+class NoteHygieneTest(unittest.TestCase):
+    """#68：数字修好后要清掉过期的校验备注；画面真没读到的行要写明。"""
+
+    def test_stale_verification_notes_are_removed_once_numbers_are_fine(self):
+        items = [item("sm9791036", "m.u.を歌ってみた", cp.EXTRA, 10)]
+        rows = [{"本周": "10", "曲名": "m.u.を歌ってみた", "小节": "番外",
+                 "得点": "1229", "再生": "525", "评论": "26", "收藏": "34",
+                 "评论权重": "0.92",
+                 "备注": "数字没通过校验（得点1229与公式对不上），已保留数字，请核对；"
+                         "标题里写着翻唱字样但没标「翻唱」，请核对"}]
+        merged, _stat = cp.align(rows, items)
+        note = str(merged[0].get("备注") or "")
+        self.assertNotIn("数字没通过校验", note)
+        self.assertIn("翻唱", note)
+
+    def test_a_main_row_without_any_card_gets_an_explanatory_note(self):
+        items = [item("sm9774361", "Still Alive In Love", cp.MAIN, 1)]
+        rows, _stat = cp.align([], items, 20)
+        self.assertEqual(1, len(rows))
+        self.assertIn("画面里没读到", str(rows[0].get("备注") or ""))
+
+
 if __name__ == "__main__":
     unittest.main()

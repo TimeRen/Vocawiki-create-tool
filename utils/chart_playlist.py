@@ -1067,6 +1067,110 @@ def _prefer_consistent_rows(rows: Sequence[dict]) -> List[dict]:
     return [best[key][1] for key in order]
 
 
+_NUMBER_FIELDS = ("得点", "再生", "评论", "收藏", "评论权重", "收藏权重", "再生权重", "点赞")
+
+# 这些备注是「本轮数字没通过校验」时自动写的；数字后来修好了就该清掉，否则用户会看到
+# 假警告（#68 的番外 m.u. 就是例子）。
+STALE_NOTE_FLAGS = ("数字与他行重复", "数字没通过校验", "数字互相矛盾")
+
+
+def _strip_stale_notes(rows: Sequence[dict]) -> int:
+    """数字已经能对上公式的行，删掉「校验失败 / 共用数字」那类过期备注。"""
+    fixed = 0
+    for row in rows or []:
+        if not _numbers_ok(row):
+            continue
+        note = str(row.get("备注") or "").strip()
+        if not note:
+            continue
+        parts = [part for part in note.split("；") if part.strip()]
+        kept = [part for part in parts
+                if not any(flag in part for flag in STALE_NOTE_FLAGS)]
+        if len(kept) == len(parts):
+            continue
+        if kept:
+            row["备注"] = "；".join(kept)
+        else:
+            row.pop("备注", None)
+        fixed += 1
+    return fixed
+
+
+def _note_missing_main_numbers(rows: Sequence[dict]) -> int:
+    """主榜行最后仍没读到数字 → 写一句明确的备注，别让用户猜为什么空着。"""
+    added = 0
+    for row in rows or []:
+        if str(row.get("小节") or "").strip() or str(row.get("角标") or "").strip():
+            continue
+        if str(row.get("得点") or "").strip():
+            continue
+        note = str(row.get("备注") or "").strip()
+        if "画面里没读到" in note:
+            continue
+        text = "画面里没读到这张卡的数字，请对照正片补"
+        row["备注"] = f"{note}；{text}" if note else text
+        added += 1
+    return added
+
+
+
+def _prune_topic_placeholders(rows: Sequence[dict], items: Sequence[dict]) -> int:
+    """丢掉「既没 id 也没数字」的 TOPIC 占位行：#68 复盘。
+
+    这类行是「新音源候选画面里没读到」时补的占位行，但同一首曲被读成两个曲名时
+    （`自作音源で「ワールドイズマイン」カバー` / `World is mine`）会多补一行，补全阶段
+    只能报「没找到稿件」。规则：同一名次已经有带数字的 TOPIC 行 → 这条是重复，丢；
+    其余保留（画面里认出来的 TOPIC 曲即使不在播放列表候选里也不能丢，#66/#67 经验）。
+    """
+    numbered: Dict[int, dict] = {}
+    for row in rows or []:
+        if str(row.get("角标") or "").strip().upper() != TOPIC:
+            continue
+        if not str(row.get("得点") or "").strip():
+            continue
+        rank = rank_number(row.get("本周"))
+        if rank is not None:
+            numbered.setdefault(rank, row)
+    kept: List[dict] = []
+    dropped = 0
+    for row in rows or []:
+        if str(row.get("角标") or "").strip().upper() != TOPIC:
+            kept.append(row)
+            continue
+        if str(row.get("id") or "").strip():
+            kept.append(row)
+            continue
+        rank = rank_number(row.get("本周"))
+        if rank is not None and rank in numbered:
+            dropped += 1
+            continue
+        kept.append(row)
+    if dropped:
+        rows[:] = kept  # type: ignore[index]
+    return dropped
+
+
+def _topic_row_by_rank(rows: Sequence[dict], number: Optional[int]) -> Optional[dict]:
+    """已经进表格的 TOPIC 行里，找「本周 = number」的那一行（用于把重复卡并进去）。"""
+    if number is None:
+        return None
+    for row in rows or []:
+        if str(row.get("角标") or "").strip().upper() != TOPIC:
+            continue
+        if rank_number(row.get("本周")) == number:
+            return row
+    return None
+
+
+def _topic_candidate_matches(row: dict, items: Sequence[dict]) -> bool:
+    """这张 TOPIC 卡是不是播放列表里的「新音源」候选（按标题粗略比）。"""
+    title = str(row.get("曲名") or row.get("title") or "").strip()
+    if not title:
+        return False
+    candidates = [item for item in items or [] if item.get("candidate") == TOPIC]
+    return match_item([title], candidates, threshold=0.4) is not None
+
+
 def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[List[dict], dict]:
 
     """把画面 OCR 的行对齐到播放列表 → `(新行, 统计)`。
@@ -1083,7 +1187,10 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
     stat: Dict[str, object] = {"dropped": [], "missing": [], "kept_topic": [], "merged": 0,
                                "unread_topics": [], "badges_cleared": 0, "tail_badges": [],
                                # 2026-12-03（#65 复盘）：主榜名次直配被标题否决的行、段内名次配回的行
-                               "blocked": [], "rank_matched": []}
+                               "blocked": [], "rank_matched": [],
+                               # 2026-12-06（#68 复盘）：同一首 TOPIC 曲被读成两个曲名时并进已有行；
+                               # 对不上播放列表、名次又落在主榜号的 TOPIC 卡是误读，直接丢
+                               "merged_topic": 0, "dropped_topic": []}
     used: set = set()
     merged_rows: List[dict] = []
     history_seen = 0
@@ -1197,29 +1304,40 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
     # 这里按「主榜名次」把没用上的卡并进来，只补空字段（曲名/id/名次仍以播放列表为准）。
     main_by_rank: Dict[int, dict] = {}
     for row in merged_rows:
-        if str(row.get("小节") or "").strip():
+        if str(row.get("小节") or "").strip() or _row_foreign_badge(row):
             continue
         rank = rank_number(row.get("本周"))
         if rank is not None and not str(row.get("得点") or "").strip():
             main_by_rank.setdefault(rank, row)
     detached: List[dict] = []
     if main_by_rank:
+        unused_by_rank: Dict[int, List[dict]] = {}
         for row in ocr_rows:
             if id(row) in used or str(row.get("小节") or "").strip():
                 continue
+            if _row_foreign_badge(row):
+                continue
             rank = rank_number(row.get("本周"))
-            target = main_by_rank.get(rank) if rank is not None else None
-            if target is None or not str(row.get("得点") or "").strip():
+            if rank is None or not str(row.get("得点") or "").strip():
                 continue
-            if not _title_agrees({"raw_title": target.get("raw_title") or target.get("曲名")}, row):
-                # 名次撞上但标题毫不相干（片头广告、别的段）：不搬，免得盖错数字。
+            unused_by_rank.setdefault(rank, []).append(row)
+        for rank, target in main_by_rank.items():
+            pool = [row for row in unused_by_rank.get(rank, []) if id(row) not in used]
+            if not pool:
                 continue
-            for name in ("得点", "再生", "评论", "收藏", "点赞",
-                         "评论权重", "收藏权重", "再生权重"):
-                value = row.get(name)
+            chosen: Optional[dict] = None
+            for row in pool:
+                if _title_agrees({"raw_title": target.get("raw_title") or target.get("曲名")},
+                                 row):
+                    chosen = row
+                    break
+            if chosen is None:
+                continue
+            for name in _NUMBER_FIELDS:
+                value = chosen.get(name)
                 if value and not str(target.get(name) or "").strip():
                     target[name] = value
-            used.add(id(row))
+            used.add(id(chosen))
             detached.append(target)
     if detached:
         logging.info("榜单：%d行的数字按同名列画面补（卡片标题读花，名次对得上，请核对）",
@@ -1262,7 +1380,25 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
             # 同段同名的第二张卡已经并过了，剩下的就是没配上的同段行，直接丢
             stat["dropped"].append(str(row.get("曲名") or row.get("title") or ""))  # type: ignore
             continue
-        if str(row.get("角标") or "").strip() == TOPIC:
+        if str(row.get("角标") or "").strip().upper() == TOPIC:
+            # 用户 2026-12-06（#68 复盘）：同一首 TOPIC 曲被不同批读成两个曲名
+            # （`自己音源に☆宿命☆を…` / `…☆歌を…`、`World is mine` / `ワールドイズマイン`）
+            # 时，以前会给它再补一行 —— 多出来的行没有 id，补全阶段只能报「没找到稿件」。
+            # 同一名次已经有 TOPIC 行时并进那一行；名次落在主榜号码里、又不是官方候选的，
+            # 基本是把主榜卡片误读成 TOPIC，直接丢。
+            number = rank_number(row.get("本周"))
+            existing = _topic_row_by_rank(merged_rows, number)
+            if existing is not None:
+                for name in _NUMBER_FIELDS:
+                    value = row.get(name)
+                    if value and not str(existing.get(name) or "").strip():
+                        existing[name] = value
+                stat["merged_topic"] = int(stat["merged_topic"]) + 1   # type: ignore[call-overload]
+                continue
+            if (number is not None and number < 21
+                    and not _topic_candidate_matches(row, items)):
+                stat["dropped_topic"].append(str(row.get("曲名") or ""))  # type: ignore[union-attr]
+                continue
             row.setdefault("_序", str(len(merged_rows) + 1000))
             merged_rows.append(row)
             stat["kept_topic"].append(str(row.get("曲名") or ""))   # type: ignore[union-attr]
@@ -1286,8 +1422,25 @@ def align(rows: Sequence[dict], items: Sequence[dict], limit: int = 0) -> Tuple[
         logging.info("榜单：%d首TOPIC候选画面里没读到名次，已先占一行等手填：%s",
                      len(stat["unread_topics"]),
                      "、".join(str(name) for name in stat["unread_topics"]))
+    if stat["merged_topic"]:
+        logging.info("榜单：%d张重复的TOPIC卡并进已有行（同一首被读成两个曲名）",
+                     stat["merged_topic"])
+    if stat["dropped_topic"]:
+        logging.info("榜单：丢弃%d张对不上播放列表的TOPIC卡：%s",
+                     len(stat["dropped_topic"]),  # type: ignore[arg-type]
+                     "、".join(str(name) for name in stat["dropped_topic"]) or "（无名）")
     _repair_numbers_from_twins(merged_rows, rows)
-    return _prefer_consistent_rows(merged_rows), stat
+    rows_out = _prefer_consistent_rows(merged_rows)
+    empty_topics = _prune_topic_placeholders(rows_out, items)
+    if empty_topics:
+        logging.info("榜单：丢弃%d条多余的TOPIC占位行", empty_topics)
+    stale = _strip_stale_notes(rows_out)
+    if stale:
+        logging.info("榜单：%d行的旧校验备注已清掉（数字现在已经对得上公式）", stale)
+    unreadable = _note_missing_main_numbers(rows_out)
+    if unreadable:
+        logging.info("榜单：%d行主榜卡片画面里没读到数字，已在备注里说明", unreadable)
+    return rows_out, stat
 
 
 def _clear_numbers(row: dict) -> None:
