@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
 from config.config import get_config, get_output_path
-from utils import (chart_cache, chart_entry, chart_nico, chart_playlist, chart_previous,
-                   chart_recognize, chart_video, chart_wikitext, user_dict)
+from utils import (chart_cache, chart_entry, chart_external, chart_nico, chart_playlist,
+                   chart_previous, chart_recognize, chart_video, chart_wikitext, user_dict)
 from utils.helpers import prompt_choices, prompt_response
 from utils.string import is_empty, safe_filename
 
@@ -390,6 +390,20 @@ class ProgressReporter:
         self._notify(text)
 
 
+def _apply_external(spec: chart_nico.ChartSpec, index: int,
+                    rows: Sequence[ChartRow]) -> int:
+    """把「站外资料」里本来就空着的数字补进行里（#68 第 1 名那种画面里没有的）。"""
+    if not rows:
+        return 0
+    data = chart_external.load(spec, index)
+    if not data.get("rows"):
+        return 0
+    filled = chart_external.apply(rows, data)
+    if filled:
+        logging.info("外部资料：这一轮补了%d处数字", filled)
+    return filled
+
+
 def _missing_data_note(work: ChartWork) -> str:
     """把「没找到稿件 / 画面没读到数字」的行写进页面「杂谈」，用户一眼知道要补哪几行。
 
@@ -406,6 +420,10 @@ def _missing_data_note(work: ChartWork) -> str:
             lines.append(f"* 第{rank or '？'}名 {title}：没找到稿件编号")
         elif not str(row.score or "").strip() and str(row.badge or "").upper() not in ("HISTORY", "OP", "ED"):
             lines.append(f"* 第{rank or '？'}名 {title}：画面里没读到数字")
+        elif str(row.score or "").strip() and not all(
+                str(value or "").strip()
+                for value in (row.view, row.comment, row.mylist)):
+            lines.append(f"* 第{rank or '？'}名 {title}：只有得点，分项（再生/评论/收藏）缺")
     if not lines:
         return ""
     return "下面几行这次没读到数据，需要手补：\n" + "\n".join(lines)
@@ -455,6 +473,7 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
         if chooser(spec, index, cached):
             work = work_from_cache(spec, index, cached)
             filled = fill_last_ranks(work)
+            filled += _apply_external(spec, index, work.rows)
             logging.info("沿用上次识别结果：第%s期《%s》%d行（按上一期补了%d行上周名次）",
                          index, spec.label, len(work.rows), filled)
             notify(f"已沿用第{index}期上次的识别结果（{len(work.rows)}行）")
@@ -639,6 +658,7 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
     chart_entry.fill_entries(work.rows)
     reporter.at("enrich", "正在核对上一期的名次…", 1.0)
     fill_last_ranks(work)
+    _apply_external(spec, index, work.rows)
     phase = mark("补全", phase)
     if cfg.bilibili_search:
         ui.check_run_cancelled()
