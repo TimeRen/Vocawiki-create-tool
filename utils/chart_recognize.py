@@ -1591,6 +1591,278 @@ def _merge_scanned_table(table: Dict[str, dict], scanned: Dict[str, dict]) -> in
     return filled
 
 
+# ---- 卡片版式扫描（用户 2026-12-06：1～20 名的卡片 AI 偶尔整批读空）----
+# 卡片右侧那一列是固定版式：大号名次/新音源累计编号在最上面，下面依次是 LAST WEEK /
+# TOTAL / VIEW / COMMENT / MYLIST，底部条印着曲名与 MOVIE ID（`sm1234567`）。
+# 数字是规整字体、本地 OCR 读得准；大号名次是艺术字读不稳，所以身份靠底部条的编号来认
+# ——播放列表里就有 `video_id`，比读大号数字可靠得多。
+CARD_COLUMN_LEFT = 0.78                 # 右侧数值列的左边界（占画面宽度）
+# 各数值格在**整幅画面**里的纵向范围（实测 #67 的 480x360 卡片：TOTAL ≈0.30、
+# VIEW ≈0.41、COMMENT ≈0.50、MYLIST ≈0.58；上面是 LAST WEEK，下面紧接着 DATE）。
+CARD_VALUE_BANDS = (("得点", 0.26, 0.365), ("再生", 0.365, 0.46),
+                    ("评论", 0.46, 0.54), ("收藏", 0.54, 0.645))
+CARD_ID_BAND = (0.70, 1.0)              # 底部条：曲名 / 歌姬 / MOVIE ID
+CARD_SCAN_DEADLINE = 90.0               # 秒；只在「播放列表里有卡还没读到数字」时才跑
+
+
+def _card_layout_numbers(data: bytes) -> Optional[dict]:
+    """卡片右侧固定版式 → `{得点,再生,评论,收藏,评论权重}`；不是卡片/等式不过返回 None。
+
+    只裁右侧那一列（0.78W 起，高度 0–80%）放大 3 倍 OCR 一次，按「纵向落在哪一段」归位
+    到 得点/再生/评论/收藏；数字必须满足 `得点 = 再生 + 评论×权重 + 收藏×20`（权重按等式
+    反解，限制在 0.25～1.4），否则判成脏帧丢掉 —— 这条等式是版式扫描唯一的验收标准。
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except Exception as error:               # noqa: BLE001 - 没装 PIL 就当没有卡片扫描
+        logging.debug("卡片版式扫描不可用：%s", error)
+        return None
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:                        # noqa: BLE001 - 坏帧直接跳过
+        return None
+    width, height = image.size
+    if width < 160 or height < 120:
+        return None
+    scale = 3
+    crop = image.crop((int(CARD_COLUMN_LEFT * width), 0, width,
+                       int(0.80 * height)))
+    crop = crop.resize((crop.width * scale, crop.height * scale), Image.LANCZOS)
+    buffer = io.BytesIO()
+    try:
+        crop.save(buffer, format="PNG")
+        boxes = chart_ocr.read_boxes(buffer.getvalue())
+    except Exception:                        # noqa: BLE001 - OCR 出错就当这帧读不出来
+        return None
+    found: Dict[str, str] = {}
+    for bbox, text, _score in boxes or []:
+        raw = str(text or "").strip()
+        # 只认「纯数字」的格子：`x0.98`（评论权重）、`X20`（收藏权重小字）这类带字母/
+        # 百分号的文本不是数值，不能被当成数字归位（#67 的 m.u. 卡片就被 `x0.98` 抢了
+        # 「评论」那一格，导致等式校验失败）。
+        if not re.fullmatch(r"[\d,]+", raw):
+            continue
+        digits = re.sub(r"\D", "", raw)
+        if not digits:
+            continue
+        center = (float(bbox[1]) + float(bbox[3])) / 2.0 / (scale * height)
+        for name, low, high in CARD_VALUE_BANDS:
+            if low <= center < high:
+                found.setdefault(name, digits)
+                break
+    if not found.get("得点") or not found.get("再生"):
+        return None
+    try:
+        score = int(found["得点"])
+        view = int(found["再生"])
+        comment = int(found.get("评论") or 0)
+        mylist = int(found.get("收藏") or 0)
+    except (TypeError, ValueError):
+        return None
+    weight = 0.0
+    if comment > 0:
+        weight = (score - view - 20 * mylist) / float(comment)
+        if not 0.25 <= weight <= 1.4:
+            return None
+    elif abs(score - view - 20 * mylist) > 2:
+        return None
+    return {"得点": str(score), "再生": str(view), "评论": str(comment),
+            "收藏": str(mylist),
+            "评论权重": "%.2f" % weight if weight else ""}
+
+
+def _card_layout_identity(data: bytes) -> Tuple[str, str]:
+    """卡片底部条 → `(视频编号, 文本)`；认不出编号时视频编号为空串。
+
+    底部条印着曲名与 MOVIE ID，编号能直接在播放列表里查到条目 —— 这是版式扫描认身份的
+    主路径；编号读不出来才退回去用曲名匹配（`chart_playlist.match_item`）。
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except Exception as error:               # noqa: BLE001
+        logging.debug("卡片版式扫描不可用：%s", error)
+        return "", ""
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:                        # noqa: BLE001
+        return "", ""
+    width, height = image.size
+    if width < 160 or height < 120:
+        return "", ""
+    scale = 2
+    crop = image.crop((0, int(CARD_ID_BAND[0] * height), width, height))
+    crop = crop.resize((crop.width * scale, crop.height * 3), Image.LANCZOS)
+    buffer = io.BytesIO()
+    try:
+        crop.save(buffer, format="PNG")
+        boxes = chart_ocr.read_boxes(buffer.getvalue())
+    except Exception:                        # noqa: BLE001
+        return "", ""
+    text = " ".join(str(item[1] or "") for item in boxes or [])
+    match = re.search(r"(?:sm|nm|so)\d{4,}", text, re.I)
+    return (match.group(0).lower() if match else ""), text
+
+
+def _scan_card_layouts(frames: Sequence[Tuple[float, bytes]],
+                       items: Sequence[dict],
+                       skip_positions: Optional[set] = None,
+                       deadline: float = 0.0) -> List[dict]:
+    """给「播放列表里还没读到数字的卡」补读 → 行列表（带名次/曲名，交给 align 定位）。
+
+    只在识别结果里确实缺卡时才调用（用户 2026-12-06）：正常一期补得差不多，白扫一遍
+    会白花 1～2 分钟。每张卡要两次小 OCR（右列数字 + 底部编号），到 `deadline` 秒就停；
+    认出的卡的编号/曲名对应播放列表条目，名次、小节、角标都直接取条目的。
+    """
+    from utils import chart_playlist
+
+    if not frames or not items or not chart_ocr.available():
+        return []
+    skip = set(skip_positions or ())
+    by_id: Dict[str, dict] = {}
+    for item in items:
+        video_id = str(item.get("video_id") or "").strip().lower()
+        if video_id:
+            by_id.setdefault(video_id, item)
+    budget = float(deadline or CARD_SCAN_DEADLINE)
+    started = time.time()
+    rows: List[dict] = []
+    wanted = {id(item) for item in items}
+    for position, data in frames:
+        if _position_key(position) in skip:
+            continue
+        if time.time() - started > budget:
+            logging.info("卡片版式扫描：到时限（%.0f秒）就停", budget)
+            break
+        numbers = _card_layout_numbers(data)
+        if numbers is None:
+            continue
+        video_id, text = _card_layout_identity(data)
+        item = by_id.get(video_id) if video_id else None
+        if item is None and text:
+            item = chart_playlist.match_item([text], items)
+        if item is None or id(item) not in wanted:
+            continue
+        wanted.discard(id(item))
+        row: dict = dict(numbers)
+        row["本周"] = str(item.get("rank") or "").strip()
+        row["曲名"] = str(item.get("title") or item.get("raw_title") or "")
+        row[FRAME_KEY] = "%.3f" % float(position)
+        section = str(item.get("section") or "").strip()
+        if section in (SECTION_EXTRA, SECTION_MMD):
+            row["小节"] = section
+        badge = str(item.get("badge") or "").strip()
+        if badge:
+            row["角标"] = badge
+        elif item.get("candidate") == TOPIC:
+            row["角标"] = TOPIC
+        rows.append(row)
+        if not wanted:
+            break
+    if rows:
+        logging.info("卡片版式扫描：补读到%d张卡片的数字", len(rows))
+    return rows
+
+
+def _fill_missing_by_layout(rows: Sequence[dict],
+                            frames: Sequence[Tuple[float, bytes]],
+                            alt_frames: Sequence[Tuple[float, bytes]],
+                            items: Sequence[dict]) -> List[dict]:
+    """播放列表里有卡、这一轮却没读到数字 → 用卡片版式扫描补（主视频源优先）。
+
+    只在真缺的时候跑，而且**只缺主榜卡片**才跑：PICKUP / TOPIC / 番外 本来就没有
+    名次卡片，为它们扫描是白烧时间。单帧版权式扫描要两次 OCR（约 2 秒/帧），所以
+    主源每 6 帧取 1、B 站第二源每 8 帧取 1，总时限 `CARD_SCAN_DEADLINE` 秒。
+    """
+    if not rows or not items:
+        return []
+    read = {str(row.get("曲名") or "") for row in rows
+            if str(row.get("得点") or "").strip()}
+    missing = [item for item in items
+               if str(item.get("section") or "").strip() in ("", SECTION_MAIN)
+               and item.get("rank")
+               and str(item.get("title") or item.get("raw_title") or "") not in read]
+    if not missing:
+        return []
+
+    logging.info("卡片版式扫描：%d张主榜卡片这轮没读到数字，开始用固定版式补读", len(missing))
+    started = time.time()
+    found: List[dict] = []
+
+    def near_frames(source: Sequence[Tuple[float, bytes]]) -> List[Tuple[float, bytes]]:
+        """按「同名单曲邻居卡片的画面位置」挑帧：卡片是按名次顺序播的，缺的那张就在
+        相邻名次卡片附近，先扫这些窗口，比从头每 6 帧扫一遍命中率高得多。"""
+        known: List[Tuple[int, float]] = []
+        for row in rows:
+            rank = str(row.get("本周") or "").strip()
+            position = row.get(FRAME_KEY)
+            if not rank.isdigit() or position in (None, ""):
+                continue
+            try:
+                known.append((int(rank), float(position)))
+            except (TypeError, ValueError):
+                continue
+        centers: List[float] = []
+        for item in missing:
+            try:
+                rank = int(str(item.get("rank") or "").strip())
+            except (TypeError, ValueError):
+                continue
+            for neighbour_rank, position in sorted(known,
+                                                   key=lambda pair: abs(pair[0] - rank))[:2]:
+                centers.append(position)
+        if not centers:
+            # 一条带 `_帧` 的行都没有（例如沿用了旧缓存）：退回按固定间隔抽样，
+            # 至少别因为没线索就完全不补读。
+            return list(source or ())[::3]
+        ranked: List[Tuple[float, Tuple[float, bytes]]] = []
+        for item in source or ():
+            try:
+                position = float(item[0])
+            except (TypeError, ValueError):
+                continue
+            distance = min(abs(position - center) for center in centers)
+            if distance <= 0.12:
+                ranked.append((distance, item))
+        ranked.sort(key=lambda pair: pair[0])
+        return [item for _distance, item in ranked]
+
+    for candidates in (near_frames(frames), near_frames(alt_frames)):
+        if len(found) >= len(missing):
+            break
+        left = [item for item in missing
+                if str(item.get("title") or item.get("raw_title") or "")
+                not in {str(row.get("曲名") or "") for row in found}]
+        if not left or not candidates:
+            continue
+        budget = max(0.0, CARD_SCAN_DEADLINE - (time.time() - started))
+        if budget <= 0:
+            break
+        found.extend(_scan_card_layouts(candidates, left, deadline=budget))
+    # 邻近窗口没扫全时，用剩下的时间把剩下的帧按固定间隔粗扫一遍（覆盖「邻居卡片
+    # 也没读到帧」的情况），命中就停。
+    left = [item for item in missing
+            if str(item.get("title") or item.get("raw_title") or "")
+            not in {str(row.get("曲名") or "") for row in found}]
+    if left:
+        for candidates, stride in ((frames, 4), (alt_frames, 6)):
+            budget = max(0.0, CARD_SCAN_DEADLINE - (time.time() - started))
+            if budget <= 0 or not candidates:
+                break
+            found.extend(_scan_card_layouts(list(candidates)[::stride], left,
+                                            deadline=budget))
+            left = [item for item in left
+                    if str(item.get("title") or item.get("raw_title") or "")
+                    not in {str(row.get("曲名") or "") for row in found}]
+            if not left:
+                break
+    return found
+
+
+
 def _table_frames(frames: Sequence[Tuple[float, bytes]],
                   collected: Sequence[dict]) -> List[Tuple[float, bytes]]:
     """挑出「整页排名表」的那些帧（**贵在本地 OCR，所以要限量**）。
@@ -2909,7 +3181,10 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
               batch: int = 4, extra: str = "", progress=None,
               main_limit: int = 0, playlist: Optional[Sequence[dict]] = None,
               duration: float = 0.0, refetch=None, parallel: int = 1,
-              rule: str = "", numbers_report: Optional[dict] = None) -> List[dict]:
+              rule: str = "", numbers_report: Optional[dict] = None,
+              alt_frames: Optional[Sequence[Tuple[float, bytes]]] = None,
+              cached_table_scan: Optional[dict] = None,
+              save_table_scan=None) -> List[dict]:
     """把抽出来的帧分批发给模型 → 合并后的名次列表（按小节+名次排序）。
 
     `progress(已做, 总数)` 用来更新界面上的状态文字；某一批失败就跳过那一批
@@ -3008,6 +3283,12 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
             logging.info("榜单补采：重采了%d个时间空档（%.0f～%.0f秒），补回%d行",
                          resample_stat["windows"], resample_stat["seconds"],
                          resample_stat["first"], len(resampled))
+    # 卡片版式补读（用户 2026-12-06）：1～20 名的卡片 AI 偶尔整批读空（`{"rows": []}`），
+    # 用固定版式扫右侧数值列把数字读回来；身份靠底部条印的 sm 编号对播放列表，不依赖
+    # 读不稳的艺术字名次。只在「播放列表里有卡还没读到数字」时才启动，避免日常白扫。
+    layout_rows = _fill_missing_by_layout(collected, frames, alt_frames or (), playlist_items)
+    if layout_rows:
+        collected.extend(layout_rows)
     merged = merge(_apply_badges(collected, badge_hits))
     # 先按画面位置认 TOPIC，再丢「新音源 / History」：模型常把 TOPIC 段的卡片标成「新音源」，
     # 先丢的话它们就再也进不来了（用户 2026-11-16：「TOPIC 这几首都要加进条目里」）。
@@ -3020,7 +3301,22 @@ def recognize(frames: Sequence[Tuple[float, bytes]], spec: ChartSpec, index: int
     # 第二处独立印刷：影片末尾的整页排名表。用户 2026-12-01 的要求是「不要再让我重修」，
     # 所以数字与权重先按这张表重写（表是结构化的一整列，还印着补正值），
     # 表里没有的段（TOPIC / 番外 / 名次 >100 的 PICKUP）继续用卡片值 + 等式校验。
-    scanned, unread = _scan_table_pages(frames)
+    if cached_table_scan:
+        scanned, unread = dict(cached_table_scan), []
+        logging.info("整页表：用上次的逐页扫描结果（%d行），这次不重复OCR", len(scanned))
+    else:
+        scanned, unread = _scan_table_pages(frames)
+        if save_table_scan is not None:
+            save_table_scan(scanned)
+    # 用户 2026-12-06（第二件事）：B 站转载的帧当第二视频源，整页表没读全的页再补一遍。
+    if alt_frames and unread:
+        # 表格页每页会连续出现好几帧，第二源隔一帧取一张足够，省一半 OCR 时间。
+        alt_scanned, alt_unread = _scan_table_pages(list(alt_frames)[::2])
+        if alt_scanned:
+            filled_alt = _merge_scanned_table(scanned, alt_scanned)
+            if filled_alt:
+                logging.info("整页表：B站转载的帧补了%d处数字", filled_alt)
+        unread = list(unread) + list(alt_unread)
     table = _table_pass(cfg, spec, index, frames, merged, workers, main_limit,
                         extra_frames=unread)
     # 用户 2026-12-05（#67 复盘）：AI 的整页表读不全（4 帧一个请求，一页只回 1～2 行），
@@ -3539,6 +3835,7 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
     failed = 0
     first_error = ""
     by_rank = _items_by_rank(items)
+    by_id = _items_by_video_id(items)
     candidates = chart_playlist.topic_candidates(items)
     readings: List[Tuple[float, Dict[str, str], List[str]]] = []
     complete_positions: List[float] = []
@@ -3618,7 +3915,7 @@ def _ocr_rows(frames: Sequence[Tuple[float, bytes]], items: Sequence[dict],
                 groups = _group_readings(readings)
 
         for group in groups:
-            row = _row_from_group(group, items, by_rank, candidates)
+            row = _row_from_group(group, items, by_rank, candidates, by_id)
             if row is None:
                 continue
             rows.append(row)
@@ -3700,10 +3997,50 @@ def _extra_frames_for(weak: Sequence[dict], frames: Sequence[Tuple[float, bytes]
     return extra
 
 
+def _video_id_in_lines(lines: Sequence[str]) -> str:
+    """OCR 文本行 → 画面上的稿件编号（`sm9675262` / `nm1766417`）；没有返回空串。
+
+    卡片底部条一定印着 MOVIE ID（用户 2026-12-06 的发现）：版式扫描/整帧 OCR 读名次
+    不稳（m.u. 那张把 LAST WEEK 的 4 读成了名次），但编号是普通字体、几乎不出错，
+    拿它去播放列表反查名次比读艺术字可靠得多。
+    """
+    for line in lines or []:
+        match = re.search(r"(?:sm|nm|so)\d{4,}", str(line or ""), re.I)
+        if match:
+            return match.group(0).lower()
+    return ""
+
+
+def _items_by_video_id(items: Sequence[dict]) -> Dict[str, dict]:
+    """播放列表 → `{稿件编号: 条目}`（编号统一小写）。
+
+    同一个编号在播放列表里可能出现两次（#67 的 ``sm9703589`` 既在主榜第 82 名、
+    又在 MMD 杯第 5 名）。这种情况下**不能**拿画面编号去改写名次：主榜那张卡会
+    把 MMD 杯的同号卡也改成主榜名次，两行一合并就丢一行。重复编号直接不进表，
+    让名次继续按画面/标签读。
+    """
+    counts: Dict[str, int] = {}
+    table: Dict[str, dict] = {}
+    for item in items or []:
+        video_id = str(item.get("video_id") or "").strip().lower()
+        if not video_id:
+            continue
+        counts[video_id] = counts.get(video_id, 0) + 1
+        table.setdefault(video_id, item)
+    return {video_id: item for video_id, item in table.items()
+            if counts.get(video_id, 0) == 1}
+
+
 def _row_from_group(group: dict, items: Sequence[dict],
-                    by_rank: Dict[Tuple[str, int], dict], candidates: Sequence[dict]
+                    by_rank: Dict[Tuple[str, int], dict], candidates: Sequence[dict],
+                    by_id: Optional[Dict[str, dict]] = None
                     ) -> Optional[dict]:
-    """一组投票结果 → 表格里的一行（段信息以播放列表为准）。"""
+    """一组投票结果 → 表格里的一行（段信息以播放列表为准）。
+
+    `by_id` 给了就先用画面底部印的 MOVIE ID 在播放列表里认条目（用户 2026-12-06）：
+    卡片上的大号名次是艺术字，OCR 会把 LAST WEEK 的数字当成名次（#67 的 m.u. 被读成
+    第 4 名），而编号是普通字体、几乎不读错 —— 编号认出来就以播放列表的名次为准。
+    """
     card = dict(group.get("card") or {})
     if not card.get("本周"):
         return None
@@ -3726,7 +4063,15 @@ def _row_from_group(group: dict, items: Sequence[dict],
         number = int(card["本周"])
     except (TypeError, ValueError):
         return None
-    item = _ocr_item_for(row, card, lines, items, by_rank, candidates)
+    video_id = _video_id_in_lines(lines)
+    item = (by_id or {}).get(video_id) if video_id else None
+    if item is not None:
+        rank = str(item.get("rank") or "").strip()
+        if rank and rank != row["本周"]:
+            row["本周"] = rank
+            card["本周"] = rank
+    if item is None:
+        item = _ocr_item_for(row, card, lines, items, by_rank, candidates)
     if item is None:
         return None                                 # 认不出是哪首曲子的卡片先不用
     row["曲名"] = str(item.get("title") or item.get("raw_title") or "")

@@ -36,7 +36,7 @@ FOLDER_NAME = ".chart_cache"
 CACHE_VERSION = 5
 # 一份缓存里的固定字段（多出来的键照样保留，只是这几个必须有）
 WORK_FIELDS = ("video_id", "uploader", "publish", "start", "end", "rule", "description",
-               "bilibili", "notes", "frames", "source", "playlist")
+               "bilibili", "notes", "frames", "source", "playlist", "table_scan")
 
 _folder_override: Optional[Path] = None
 

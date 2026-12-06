@@ -4,7 +4,7 @@ import re
 import unittest
 from unittest import mock
 
-from utils import chart_nico, chart_recognize as cr
+from utils import chart_nico, chart_playlist, chart_recognize as cr
 
 SPEC = chart_nico.CHARTS["utau"]
 
@@ -1545,6 +1545,117 @@ class MmdSectionTest(unittest.TestCase):
         self.assertEqual({"MMD杯": [2]},
                          cr.missing_ranks([{"本周": "1", "小节": "MMD杯"},
                                            {"本周": "3", "小节": "MMD杯"}]))
+
+
+class CardLayoutTest(unittest.TestCase):
+    """卡片版式扫描与「用画面编号改正名次」（用户 2026-12-06 的三件事之一）。"""
+
+    ITEMS = [
+        {"video_id": "sm9675262", "title": "m.u.", "raw_title": "m.u.", "section": "",
+         "rank": 6, "badge": "", "candidate": ""},
+        {"video_id": "sm9749373", "title": "ヨーグルト", "raw_title": "ヨーグルト",
+         "section": "", "rank": 19, "badge": "", "candidate": ""},
+        {"video_id": "nm9717635", "title": "女声？両声類？",
+         "raw_title": "女声？両声類？", "section": "", "rank": None, "badge": "",
+         "candidate": "TOPIC"},
+    ]
+
+    @staticmethod
+    def _frame(width=480, height=360, color="white") -> bytes:
+        import io
+
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (width, height), color).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    @staticmethod
+    def _boxes(values):
+        """按卡片版式造 OCR 结果：`values` 是 {段落: 文字}。"""
+        bands = {"得点": 0.34, "再生": 0.43, "评论": 0.52, "收藏": 0.60}
+        boxes = []
+        for name, text in values.items():
+            y = bands[name] * 360 * 3            # 裁剪图放大 3 倍后的像素纵坐标
+            boxes.append(((10, y, 200, y + 40), str(text), 0.99))
+        return boxes
+
+    def _value_boxes(self, values, weight="x0.98"):
+        boxes = self._boxes(values)
+        y = 0.50 * 360 * 3
+        boxes.append(((10, y, 160, y + 30), weight, 0.9))   # 权重小字，不能当数字
+        return boxes
+
+    def test_right_column_numbers_are_read(self):
+        boxes = self._value_boxes({"得点": "2,132", "再生": "1,014",
+                                   "评论": "19", "收藏": "55"})
+        with mock.patch.object(cr.chart_ocr, "read_boxes", return_value=boxes):
+            numbers = cr._card_layout_numbers(self._frame())
+        self.assertEqual({"得点": "2132", "再生": "1014", "评论": "19",
+                          "收藏": "55", "评论权重": "0.95"}, numbers)
+
+    def test_bad_equation_is_rejected(self):
+        boxes = self._value_boxes({"得点": "9999", "再生": "1014",
+                                   "评论": "19", "收藏": "55"})
+        with mock.patch.object(cr.chart_ocr, "read_boxes", return_value=boxes):
+            self.assertIsNone(cr._card_layout_numbers(self._frame()))
+
+    def test_movie_id_is_read_from_the_bottom_strip(self):
+        boxes = [((10, 20, 200, 60), "sm9675262", 0.99),
+                 ((10, 90, 300, 130), "【蟹音ぱん。連続音】m.u.", 0.98)]
+        with mock.patch.object(cr.chart_ocr, "read_boxes", return_value=boxes):
+            video_id, text = cr._card_layout_identity(self._frame())
+        self.assertEqual("sm9675262", video_id)
+        self.assertIn("m.u.", text)
+
+    def test_scan_builds_a_row_from_the_playlist_item(self):
+        numbers = {"得点": "2132", "再生": "1014", "评论": "19", "收藏": "55",
+                   "评论权重": "0.95"}
+        with mock.patch.object(cr.chart_ocr, "available", return_value=True), \
+                mock.patch.object(cr, "_card_layout_numbers", return_value=numbers), \
+                mock.patch.object(cr, "_card_layout_identity",
+                                  return_value=("sm9675262", "【蟹音ぱん。】m.u.")):
+            rows = cr._scan_card_layouts([(0.5, b"x")], self.ITEMS)
+        self.assertEqual(1, len(rows))
+        self.assertEqual("6", rows[0].get("本周"))
+        self.assertEqual("m.u.", rows[0].get("曲名"))
+        self.assertEqual("2132", rows[0].get("得点"))
+
+    def test_fill_scans_only_missing_main_cards(self):
+        rows = [{"曲名": "m.u.", "得点": "2132"}]
+        with mock.patch.object(cr, "_scan_card_layouts", return_value=[]) as scan:
+            cr._fill_missing_by_layout(rows, [(index / 100.0, b"x") for index in range(50)],
+                                       [], self.ITEMS)
+        self.assertGreaterEqual(scan.call_count, 1)
+        missing = scan.call_args_list[0][0][1]
+        self.assertEqual(["ヨーグルト"], [item.get("title") for item in missing],
+                         "TOPIC 候选本来就没有名次卡，不该为它扫描")
+
+    def test_rank_is_corrected_by_the_movie_id(self):
+        # #67 实测：m.u. 的卡片名次被读成 4（LAST WEEK 的值），画面编号 sm9675262 才是真的
+        card = {"本周": "4", "得点": "2132", "再生": "1014", "评论": "19",
+                "收藏": "55"}
+        group = {"position": 0.4, "card": card, "cards": [card],
+                 "lines": [["sm9675262", "TOTAL", "2,132"]], "complete": True}
+        row = cr._row_from_group(group, self.ITEMS, cr._items_by_rank(self.ITEMS),
+                                 chart_playlist.topic_candidates(self.ITEMS),
+                                 cr._items_by_video_id(self.ITEMS))
+        self.assertIsNotNone(row)
+        self.assertEqual("6", row.get("本周"))
+        self.assertEqual("m.u.", row.get("曲名"))
+
+    def test_a_duplicated_movie_id_is_not_used_to_correct_the_rank(self):
+        # #67 的 sm9703589 同时在主榜 82 名和 MMD 杯 5 名，用画面编号改名次会把 MMD 行吞掉
+        items = self.ITEMS + [
+            {"video_id": "sm9703589", "title": "La Noel Sucree",
+             "section": "", "rank": 82, "badge": "", "candidate": ""},
+            {"video_id": "sm9703589", "title": "La Noel Sucree",
+             "section": chart_playlist.MMD, "rank": 5, "badge": "TOPIC",
+             "candidate": ""},
+        ]
+        by_id = cr._items_by_video_id(items)
+        self.assertNotIn("sm9703589", by_id)
+        self.assertIn("sm9675262", by_id)
 
 
 if __name__ == "__main__":

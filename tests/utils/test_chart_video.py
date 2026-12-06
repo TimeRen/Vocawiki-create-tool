@@ -1,4 +1,4 @@
-﻿"""榜单视频取帧（见 utils/chart_video.py）。"""
+"""榜单视频取帧（见 utils/chart_video.py）。"""
 import io
 import subprocess
 import tempfile
@@ -381,6 +381,24 @@ class VideoCacheTest(unittest.TestCase):
             left = sorted(p.name for p in root.iterdir())
         self.assertEqual([], left)
 
+    def test_prune_keeps_nico_and_bilibili_sources_as_one_issue(self):
+        """同一期的 `sm123.mp4` 与 `sm123-bili.mp4` 算一期，别让第二源吃掉保留名额。"""
+        import os
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = {"sm1.mp4": 1000, "sm1-bili.mp4": 1001,
+                     "sm2.mp4": 1002, "sm2-bili.mp4": 1003,
+                     "sm3.mp4": 1004}
+            for name, stamp in files.items():
+                path = root / name
+                path.write_bytes(b"x")
+                os.utime(path, (stamp, stamp))
+            removed = cv.prune_videos(root, keep=2)
+            left = sorted(p.name for p in root.glob("*.mp4"))
+        self.assertEqual(2, removed)
+        self.assertEqual(["sm2-bili.mp4", "sm2.mp4", "sm3.mp4"], left)
+
 
 class AvailabilityTest(unittest.TestCase):
     def test_dependency_probe_returns_booleans(self):
@@ -618,6 +636,50 @@ class BilibiliFallbackTest(unittest.TestCase):
         self.assertEqual(2, len(frames))
         self.assertEqual("sm1.mp4", Path(path).name)
         self.assertEqual(60.0, duration)
+
+    def test_second_source_uses_its_own_cache_name(self):
+        """B站第二路帧不能覆盖 niconico 的 `<sm号>.mp4`（用户 2026-12-06）。"""
+        cached = cv._bilibili_cache_path(Path("."), "sm9739939", "-bili")
+        self.assertEqual("sm9739939-bili.mp4", cached.name)
+        self.assertEqual("sm9739939.mp4",
+                         cv._bilibili_cache_path(Path("."), "sm9739939").name)
+
+    def test_download_bilibili_honours_the_cache_suffix(self):
+        seen = {}
+
+        class FakeYDL:
+            def __init__(self, options):
+                seen.update(options)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def extract_info(self, url, download=True):
+                seen["url"] = url
+                (folder / "sm9-bili.mp4").write_bytes(b"x")
+                return {"id": "sm9-bili", "duration": 100.0}
+
+            def prepare_filename(self, _info):
+                return str(folder / "sm9-bili.mp4")
+
+        fake_config = mock.Mock()
+        fake_config.chart = mock.Mock(download_proxy="", nico_cookies="")
+        fake_config.proxies = ""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with mock.patch.object(cv, "ytdlp_available", return_value=True), \
+                 mock.patch.object(cv, "_probe_duration", return_value=100.0), \
+                 mock.patch.dict("sys.modules", {"yt_dlp": mock.Mock(YoutubeDL=FakeYDL)}), \
+                 mock.patch("config.config.get_config", return_value=fake_config), \
+                 mock.patch("config.config.get_resource_path", return_value=""):
+                path, _duration = cv.download_bilibili("sm9", "BV1x", folder,
+                                                       cache_suffix="-bili")
+        self.assertIsNotNone(path)
+        self.assertEqual("sm9-bili.mp4", path.name)
+        self.assertIn("sm9-bili.%(ext)s", str(seen.get("outtmpl")))
 
 
 if __name__ == "__main__":

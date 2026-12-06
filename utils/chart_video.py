@@ -111,6 +111,11 @@ def cache_path_for(folder, video_id: str) -> Path:
     return Path(folder) / f"{video_id}.mp4"
 
 
+def _bilibili_cache_path(folder, video_id: str, cache_suffix: str = "") -> Path:
+    """B站转载在缓存里的文件名（第二视频源带 `-bili` 后缀，别和 niconico 的片子互相覆盖）。"""
+    return Path(folder) / f"{video_id}{cache_suffix}.mp4"
+
+
 def download_tuning() -> Tuple[int, int]:
     """`chart.download_parallel` / `chart.download_chunk_size` → `(并发分片数, 分块字节数)`。
 
@@ -351,6 +356,9 @@ def prune_videos(folder, keep: int = 3) -> int:
     """只留最近 `keep` 个缓存视频（按修改时间）→ 删掉几个。
 
     `keep <= 0` 表示**不缓存**：把整个目录清掉（用户选「每次重新下载」时的语义）。
+    同一期可能有 niconico 与 B站第二源两个文件（`sm123.mp4` / `sm123-bili.mp4`），
+    按「去掉 `-bili` 后缀的编号」算同一个，成对保留或成对删除 —— 否则第二源会把
+    保留名额翻倍用掉，别的期被意外清掉（用户 2026-12-06）。
     """
     folder = Path(folder)
     if not folder.exists():
@@ -358,8 +366,16 @@ def prune_videos(folder, keep: int = 3) -> int:
     videos = sorted((p for p in folder.glob("*.mp4") if p.is_file()),
                     key=lambda p: p.stat().st_mtime, reverse=True)
     limit = max(0, int(keep or 0))
+    kept_keys: List[str] = []
+    for path in videos:
+        key = re.sub(r"(-bili)+$", "", path.stem)
+        if key not in kept_keys and len(kept_keys) < limit:
+            kept_keys.append(key)
     removed = 0
-    for path in videos[limit:]:
+    for path in videos:
+        key = re.sub(r"(-bili)+$", "", path.stem)
+        if key in kept_keys:
+            continue
         try:
             path.unlink()
             removed += 1
@@ -372,7 +388,7 @@ def prune_videos(folder, keep: int = 3) -> int:
             except OSError:
                 pass
     if removed:
-        logging.info("缓存视频清理：删掉%d个旧的（保留最近%d个）", removed, limit)
+        logging.info("缓存视频清理：删掉%d个旧的（保留最近%d期）", removed, limit)
     return removed
 
 
@@ -707,16 +723,21 @@ def video_frames(video_id: str, interval: float = 4.0, max_frames: int = 400,
 def download_bilibili(video_id: str, bvid: str, folder: Path,
                       max_height: int = MIN_HEIGHT,
                       cancel: Optional[Callable[[], None]] = None,
-                      progress: Optional[Callable[[float, str], None]] = None
+                      progress: Optional[Callable[[float, str], None]] = None,
+                      cache_suffix: str = ""
                       ) -> Tuple[Optional[Path], float]:
     """从**B站转载**下载同一期视频（niconico 只对日本 IP 开放时的退路，用户 2026-12-04 的 #66）。
 
     B站转载的时长与原片一致（#66：1603.8 秒 = niconico 的 26:43），抽帧后同样能识别。
     文件按 `<sm号>.mp4` 存进同一个视频缓存目录，所以之后的「重跑 / 沿用视频」、
     时间轴重采都走同一套逻辑。
+
+    `cache_suffix` 给「第二视频源」用（用户 2026-12-06）：正常情况传空串，沿用上面那套
+    缓存名；把B站转载当**交叉校验的第二路帧**时传 `-bili`，避免和 niconico 下来的
+    `<sm号>.mp4` 互相覆盖。
     """
     folder = Path(folder)
-    cached = cache_path_for(folder, video_id)
+    cached = _bilibili_cache_path(folder, video_id, cache_suffix)
     if cached.exists() and cached.stat().st_size > 0:
         logging.info("B站转载%s已在缓存里（%s），跳过下载", video_id, _size_text(cached))
         if progress is not None:
@@ -742,7 +763,7 @@ def download_bilibili(video_id: str, bvid: str, folder: Path,
     base_options = {
         "format": (f"worstvideo[height<={max_height}][ext=mp4]/worstvideo[ext=mp4]/"
                    "worstvideo/best"),
-        "outtmpl": str(folder / f"{video_id}.%(ext)s"),
+        "outtmpl": str(folder / f"{video_id}{cache_suffix}.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -769,13 +790,13 @@ def download_bilibili(video_id: str, bvid: str, folder: Path,
                 info = ydl.extract_info(url, download=True)
                 path = Path(ydl.prepare_filename(info))
             if not path.exists():
-                candidates = sorted(folder.glob(f"{video_id}.*"))
+                candidates = sorted(folder.glob(f"{video_id}{cache_suffix}.*"))
                 path = candidates[0] if candidates else None
             if path is None:
                 continue
             if path.suffix.lower() != ".mp4":
                 # 缓存文件名固定成 <sm号>.mp4（ffmpeg 按内容识别，不看扩展名）
-                target = cache_path_for(folder, video_id)
+                target = _bilibili_cache_path(folder, video_id, cache_suffix)
                 try:
                     path.replace(target)
                     path = target
@@ -801,9 +822,13 @@ def prepare_frames_from_bilibili(bvid: str, video_id: str, interval: float = 4.0
                                  max_frames: int = 400,
                                  workdir: Optional[Path] = None,
                                  cancel: Optional[Callable[[], None]] = None,
-                                 progress: Optional[Callable[[str, float, str], None]] = None
+                                 progress: Optional[Callable[[str, float, str], None]] = None,
+                                 cache_suffix: str = ""
                                  ) -> Tuple[List[Tuple[float, bytes]], Optional[Path], float]:
-    """B站转载下载 + 抽帧 → `(帧, mp4路径, 时长)`（`prepare_frames` 的 B站版）。"""
+    """B站转载下载 + 抽帧 → `(帧, mp4路径, 时长)`（`prepare_frames` 的 B站版）。
+
+    `cache_suffix` 见 `download_bilibili()`：当「第二视频源」用的时候传 `-bili`。
+    """
     folder = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="chart_video_"))
     own = workdir is None
 
@@ -817,7 +842,8 @@ def prepare_frames_from_bilibili(bvid: str, video_id: str, interval: float = 4.0
             cancel()
         started = time.time()
         path, duration = download_bilibili(video_id, bvid, folder, cancel=cancel,
-                                           progress=report("download"))
+                                           progress=report("download"),
+                                           cache_suffix=cache_suffix)
         if path is None:
             return [], None, 0.0
         if not duration:

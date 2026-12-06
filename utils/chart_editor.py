@@ -243,6 +243,9 @@ class ChartWork:
     #   cleared: 被清空的行数, audit: {monotonic, shared, rankless, cover}}`；
     # 旧缓存里可能只有 `{checked, passed, left, repaired, reread}`，展示端两种都认。
     numbers_report: dict = field(default_factory=dict)
+    # 整页排名表的逐页版式扫描结果（名次 → 数字）。用户 2026-12-06：同一期重跑时
+    # 别再重跑一遍表格 OCR；识别时命中就直接用、识别完写回缓存。
+    table_scan: dict = field(default_factory=dict)
 
     @property
     def title(self) -> str:
@@ -484,6 +487,7 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
         ui.check_run_cancelled()
         reporter.at("extract", "下载 / 抽帧没成功，改用浏览器截图…")
         frames = capture_in_browser(work.video_id)
+    frames_from_bilibili = False
     if not frames:
         # 用户 2026-12-04 的 #66：niconico 这期只对日本 IP 开放（geo restriction），
         # 但B站有人搬了同一期视频 —— 用转载当取帧源，识别链路完全一样。
@@ -499,9 +503,29 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
                 bvid, work.video_id, cfg.frame_interval, cfg.max_frames, workdir=video_dir,
                 cancel=ui.check_run_cancelled, progress=report_video)
             if frames:
+                frames_from_bilibili = True
                 work.bilibili = bvid
                 reporter.note(f"niconico 取不到（{reason}），这轮画面取自B站转载 {bvid}")
     work.frames = len(frames)
+    # 用户 2026-12-06 的第二件事：B站转载的同一期视频当**第二视频源**。niconico 的画面
+    # 读不清的卡片/表格页，换一路来源再读一遍；文件名带 `-bili` 后缀，不会覆盖 niconico
+    # 下来的 `<sm号>.mp4`。只在已经知道 BV 号时才尝试，拿不到就静默跳过（不影响主流程）。
+    alt_frames: List = []
+    bvid = str(work.bilibili or (cached or {}).get("bilibili") or "").strip()
+    if frames and bvid and not frames_from_bilibili and getattr(cfg, "bilibili_search", False):
+        try:
+            alt_frames, _alt_path, _alt_duration = chart_video.prepare_frames_from_bilibili(
+                bvid, work.video_id, cfg.frame_interval, cfg.max_frames,
+                workdir=video_dir, cancel=ui.check_run_cancelled,
+                cache_suffix="-bili")
+            if alt_frames:
+                logging.info("榜单：B站转载%s的第二路帧%d张（换源交叉校验用）",
+                             bvid, len(alt_frames))
+        except ui.RunCancelled:
+            raise
+        except Exception as error:                   # noqa: BLE001 - 第二路拿不到就用主路
+            logging.info("榜单：B站转载第二路帧没拿到（%s），这轮只用niconico画面", error)
+            alt_frames = []
     if frames:
         ui.check_run_cancelled()
         reporter.at("recognize", f"正在识别{len(frames)}帧榜单画面…", 0.0)
@@ -523,7 +547,10 @@ def collect_work(spec: chart_nico.ChartSpec, index: int, progress=None,
                 progress=report, main_limit=int(cfg.main_limit or 0),
                 playlist=work.playlist or None, duration=duration, refetch=refetch,
                 parallel=int(getattr(cfg, "ai_parallel", 1) or 1),
-                rule=str(work.rule or ""), numbers_report=numbers_report)
+                rule=str(work.rule or ""), numbers_report=numbers_report,
+                alt_frames=alt_frames or None,
+                cached_table_scan=work.table_scan or None,
+                save_table_scan=lambda table: setattr(work, "table_scan", dict(table or {})))
             if numbers_report.get("checked") or numbers_report.get("numbered"):
                 work.numbers_report = numbers_report
         except ui.RunCancelled:

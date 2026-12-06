@@ -681,6 +681,7 @@ class DuplicateRowTest(unittest.TestCase):
         self.assertEqual("100", rows[0]["得点"])
 
 
+
 class MmdCupTest(unittest.TestCase):
     """#66（2026-12-04）：第 4 回 MMD 杯是**独立的节**，6 条整段被丢掉过。
 

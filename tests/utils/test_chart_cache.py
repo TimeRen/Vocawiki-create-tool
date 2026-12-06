@@ -68,6 +68,15 @@ class CacheTest(unittest.TestCase):
         chart_cache.save(SPEC, 52, Work([]))
         self.assertFalse(chart_cache.is_usable(chart_cache.load(SPEC, 52)))
 
+    def test_table_scan_is_cached_with_the_work(self):
+        """整页表的逐页扫描结果跟着缓存走，同一期重跑不再重复 OCR（用户 2026-12-06）。"""
+        work = Work([Row("1", "Lilium")])
+        work.table_scan = {"21": {"得点": "1203", "再生": "505"}}
+        chart_cache.save(SPEC, 52, work)
+        payload = chart_cache.load(SPEC, 52)
+        self.assertEqual({"21": {"得点": "1203", "再生": "505"}},
+                         payload.get("table_scan"))
+
     def test_all_unlabelled_playlist_cache_is_not_reused(self):
         # 第 67 期：54 条全没标签，缓存里只剩两条被误补的 OP/ED，不能再问「要不要沿用」。
         payload = {"version": chart_cache.CACHE_VERSION,
