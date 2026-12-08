@@ -200,7 +200,7 @@ class WorkSetupTest(unittest.TestCase):
                 mock.patch.object(pe.producer_template, "fetch_albums",
                                   return_value=["Void"]) as albums:
             work = pe.prepare_work(_artist())
-        songs.assert_called_once_with(23981)
+        songs.assert_called_once_with(23981, names=["雄之助"])
         albums.assert_called_once_with(23981)
         self.assertEqual(["A"], [song.ja for song in work.songs])
         self.assertEqual(["Void"], work.albums)

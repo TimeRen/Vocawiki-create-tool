@@ -370,7 +370,7 @@ class VocaDbTest(unittest.TestCase):
             songs = pt.fetch_songs(23981)
         self.assertEqual([s.ja for s in songs], ["早安", "天堂"])       # 按日期从早到晚
         self.assertEqual(pages["params"]["artistId[]"], 23981)
-        self.assertEqual(pages["params"]["songTypes"], "Original")
+        self.assertEqual(pages["params"]["songTypes"], pt.SONG_TYPES)   # Original,Remaster
         self.assertEqual(pages["params"]["onlyWithPvs"], "true")
         self.assertNotIn("artistId", pages["params"])                # 写成 artistId 会被静默忽略
 
@@ -1648,6 +1648,144 @@ class RemoveTemplateCallTest(unittest.TestCase):
         self.assertEqual(0, results[1]["count"])           # 本来就没有 → 不算改动
         self.assertFalse(results[2]["ok"])
         self.assertEqual(["magnet"], edited)
+
+
+class SongYearTest(unittest.TestCase):
+    """初出年份 = min(投稿年, 自社专辑年)（用户 2026-12-08 按 `Template:世界电力` 修订要求）。"""
+
+    def test_year_takes_the_earlier_of_pv_and_own_album(self):
+        # 夕景回廊：专辑 2025-04-26，PV 是 2026-04-23 的新录版 → 站上模板放 2025 年
+        song = pt.ProducerSong(ja="夕景回廊", date="2026-04-23", album_date="2025-04-26")
+        self.assertEqual("2025", song.year)
+        # 憑いている：publishDate 2024-11-23（专辑 2024-11-23）→ 只要 PV 是 2025 就按 2025
+        song = pt.ProducerSong(ja="憑いている", date="2025-06-13", album_date="")
+        self.assertEqual("2025", song.year)
+        # 没有自社专辑 → 还是看 PV
+        song = pt.ProducerSong(ja="或", date="2026-02-21")
+        self.assertEqual("2026", song.year)
+        self.assertEqual("", pt.ProducerSong(ja="未知").year)
+
+    def test_own_album_date_ignores_compilations_and_support_only(self):
+        item = {"albums": [
+            {"name": "合辑", "artistString": "Various artists",
+             "releaseDate": {"year": 2024, "month": 1, "day": 15}},
+            {"name": "别人的", "artistString": "Someone feat. 世界電力",
+             "releaseDate": {"year": 2023, "month": 5, "day": 1}},
+            {"name": "コルディセプス", "artistString": "世界電力, kojika, bal feat. various",
+             "releaseDate": {"year": 2025, "month": 4, "day": 26}},
+        ]}
+        self.assertEqual("2025-04-26", pt.own_album_date(item, ["世界電力"]))
+        self.assertEqual("", pt.own_album_date(item, ["読谷あかね"]))
+        # 日期不全 / 空专辑 → 空串（不硬凑）
+        broken = {"albums": [{"artistString": "世界電力",
+                              "releaseDate": {"year": 2025, "month": 0, "day": 0}}]}
+        self.assertEqual("", pt.own_album_date(broken, ["世界電力"]))
+        self.assertEqual("", pt.own_album_date({}, ["世界電力"]))
+
+    def test_song_from_vocadb_keeps_pv_ids(self):
+        item = {"id": 920820, "defaultName": "或", "publishDate": "2026-02-21T00:00:00Z",
+                "pvs": [{"pvId": "sm45975764", "author": "世界電力",
+                         "publishDate": "2026-02-21T00:00:00"},
+                        {"pvId": "abc123", "author": "世界電力",
+                         "publishDate": "2026-02-23T00:00:00"}]}
+        song = pt.song_from_vocadb(item)
+        self.assertEqual(["sm45975764", "abc123"], song.pv_ids)
+        self.assertEqual("2026-02-21", song.date)
+
+    def test_remaster_needs_a_video_pv(self):
+        """重制版要收，但只有音频平台 PV 的不算投稿（实测 `the world is not mine`）。"""
+        items = [
+            {"id": 1, "defaultName": "有投稿的重制", "songType": "Remaster",
+             "pvs": [{"service": "NicoNicoDouga", "author": "P", "pvId": "sm1",
+                      "publishDate": "2026-01-01T00:00:00"}]},
+            {"id": 2, "defaultName": "只有音频的重制", "songType": "Remaster",
+             "pvs": [{"service": "Bandcamp", "author": "P", "pvId": "1",
+                      "publishDate": "2025-01-01T00:00:00"}]},
+            {"id": 3, "defaultName": "音频原曲", "songType": "Original",
+             "pvs": [{"service": "Bandcamp", "author": "P", "pvId": "2",
+                      "publishDate": "2024-01-01T00:00:00"}]},
+        ]
+        with _patch_get({pt.VOCADB_SONG_URL: {"items": items}}):
+            songs = pt.fetch_songs(1)
+        self.assertEqual(["音频原曲", "有投稿的重制"], [song.ja for song in songs])
+
+    def test_fetch_songs_asks_for_remaster_too(self):
+        seen = {}
+
+        def handler(params):
+            seen.update(params)
+            return {"items": []}
+
+        with _patch_get({pt.VOCADB_SONG_URL: handler}):
+            pt.fetch_songs(23981, names=["世界電力"])
+        self.assertIn("Remaster", seen["songTypes"])
+        self.assertIn("Albums", seen["fields"])
+
+
+class VideoIdNameTest(unittest.TestCase):
+    """按稿件编号补中文条目名（用户 2026-12-08 拿 `Template:世界电力` 的修订要求）。"""
+
+    PAGE = ("{{VOCALOID Songbox\n|演唱 = {{lj|[[雪歌ユフ]]}}\n"
+            "|歌曲名称 = {{lj|ことばに花束を}}<br/>言语汇成花束\n"
+            "|nnd_id = sm41083262\n|P主 = {{lj|[[世界電力]]}}\n}}\n")
+
+    def setUp(self):
+        pt._VIDEO_NAME_CACHE.clear()
+
+    def test_declared_chinese_name_skips_the_japanese_name(self):
+        self.assertEqual("言语汇成花束", pt.declared_chinese_name(self.PAGE, "ことばに花束を"))
+        # `{{lj|或}}` 就是日文本身，后面 `or there` 不是中文 → 没有中文名
+        page = "{{VOCALOID Songbox\n|歌曲名称 = {{lj|或}}<br>or there\n}}\n"
+        self.assertEqual("", pt.declared_chinese_name(page, "或"))
+
+    def test_resolve_by_video_ids_fills_chinese_name(self):
+        songs = [pt.ProducerSong(ja="ことばに花束を", pv_ids=["sm41083262"])]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[("言语汇成花束", self.PAGE)]) as search:
+            filled = pt.resolve_by_video_ids(songs)
+        self.assertEqual(1, filled)
+        self.assertEqual("言语汇成花束", songs[0].cn)
+        self.assertTrue(songs[0].page_exists)
+        self.assertIn('insource:"sm41083262"', search.call_args.args[0])
+        # 第二次查同一个编号走缓存，不再请求
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text") as again:
+            pt.resolve_by_video_ids([pt.ProducerSong(ja="ことばに花束を",
+                                                     pv_ids=["sm41083262"])])
+        self.assertEqual(0, again.call_count)
+
+    def test_resolve_by_video_ids_skips_a_page_for_another_song(self):
+        page = "{{VOCALOID Songbox\n|歌曲名称 = {{lj|别的曲子}}<br>别的\n}}\n"
+        songs = [pt.ProducerSong(ja="ことばに花束を", pv_ids=["sm41083262"])]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[("别的曲子", page)]):
+            self.assertEqual(0, pt.resolve_by_video_ids(songs))
+        self.assertEqual("", songs[0].cn)
+
+    def test_resolve_by_video_ids_skips_songs_without_ids(self):
+        songs = [pt.ProducerSong(ja="ことばに花束を")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text") as search:
+            self.assertEqual(0, pt.resolve_by_video_ids(songs))
+        self.assertEqual(0, search.call_count)
+
+    def test_resolve_from_wiki_runs_the_video_id_pass(self):
+        """生成模板时（`resolve_from_wiki`）要自动带上这一步。"""
+        work = pt.ProducerWork(artist=pt.ProducerArtist(id=1, name="世界電力"),
+                               songs=[pt.ProducerSong(ja="ことばに花束を", pv_ids=["sm41083262"])])
+        with mock.patch.object(pt.wiki_api, "fetch_pages_text", return_value={}), \
+                mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                                  return_value=[("言语汇成花束", self.PAGE)]):
+            pt.resolve_from_wiki(work)
+        self.assertEqual("言语汇成花束", work.songs[0].cn)
+
+    def test_fill_missing_names_prefers_the_video_id(self):
+        songs = [pt.ProducerSong(ja="ことばに花束を", pv_ids=["sm41083262"])]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[("言语汇成花束", self.PAGE)]), \
+                mock.patch.object(pt, "search_page_by_song") as by_title:
+            filled = pt.fill_missing_names(songs, "世界電力")
+        self.assertEqual(1, filled)
+        self.assertEqual("言语汇成花束", songs[0].cn)
+        self.assertEqual(0, by_title.call_count)
 
 
 if __name__ == "__main__":

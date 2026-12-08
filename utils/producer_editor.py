@@ -63,7 +63,7 @@ def output_path(name: str) -> Path:
 def prepare_work(artist: ProducerArtist) -> ProducerWork:
     """按 VocaDB 的 P主 拉素材：曲目 + 专辑，再用 P主条目补中文条目名。"""
     work = ProducerWork(artist=artist, page_name=artist.name, template_name=artist.name)
-    work.songs = producer_template.fetch_songs(artist.id)
+    work.songs = producer_template.fetch_songs(artist.id, names=[artist.name])
     work.albums = producer_template.fetch_albums(artist.id)
     logging.info("VocaDB上「%s」有%d首原创曲目、%d张专辑",
                  artist.name, len(work.songs), len(work.albums))

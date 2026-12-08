@@ -87,7 +87,9 @@
 * `/api/artists?query=名字` → 候选 P主；`/api/artists/<id>` 按 id 取。
 * `/api/songs?artistId[]=<id>` —— ⚠️ **必须写成 `artistId[]`**：写成 `artistId`
   时 VocaDB 会**静默忽略**这个参数（实测返回全站 49 万首）。
-  取 `songTypes=Original` + `onlyWithPvs=true`，按 `PublishDate` 翻页。
+  取 `songTypes=Original,Remaster` + `onlyWithPvs=true`，按 `PublishDate` 翻页
+  （用户 2026-12-08 按 `Template:世界电力` 的修订要求：`或`（S/920820）在 VocaDB 是
+  `Remaster`，只查 `Original` 会漏；站上 `Template:Ruliea` 收的 `人間ですが。` 也是 Remaster）。
 * ⚠️ **排序看「稿件的投稿日期」，不看 `publishDate`**（用户 2026-09 要求）：
   VocaDB 的 `publishDate` 对收录进专辑的歌写的是**专辑发行日**（实测 Ruliea 的
   《エキセントリックブルー》写 2024-01-15、而 Nico / YouTube 稿件是 2024-12-20；
@@ -175,6 +177,7 @@ P主条目（如 `雄之助`）里有一堆 `{{Producer_Song|…|条目 = 中文
 """
 import json
 import logging
+import unicodedata
 import re
 import time
 from dataclasses import dataclass, field
@@ -193,6 +196,15 @@ VOCADB_SONG_URL = f"{VOCADB_API}/songs"
 VOCADB_ALBUM_URL = f"{VOCADB_API}/albums"
 REQUEST_TIMEOUT = 60
 PAGE_SIZE = 100                # VocaDB 一页最多 100 条
+# 收进模板的 VocaDB 曲目类型（用户 2026-12-08 按 `Template:世界电力` 的修订要求）：
+# 原始曲目 + 重制版。只查 `Original` 会漏掉 `或`（S/920820，Remaster）；站上已验证的
+# `Template:Ruliea` 收的 `人間ですが。` 同样在 VocaDB 是 Remaster，说明这是补现存缺口。
+SONG_TYPES = "Original,Remaster"
+# 「重制版」只有在视频平台（Nico / YouTube）有真人投稿 PV 时才收：实测 `世界電力` 的
+# `the world is not mine`（S/783956）是 `世界はわたし以外のもの` 的英文重制版，PV 只有
+# Bandcamp + YouTube Topic 代传，站上模板也没有它；而 `或`（S/920820）有 Nico 投稿、
+# `人間ですが。`（Ruliea）有 Nico/YouTube 投稿，站上模板也收着。
+VIDEO_SERVICES = ("NicoNicoDouga", "Youtube")
 MAX_PAGES = 8                  # 最多翻 8 页（800 首），够任何 P主用
 RETRY = 2                      # VocaDB 经代理失败时的重试次数
 RETRY_DELAY = 1.0              # 重试前等几秒
@@ -471,12 +483,28 @@ class ProducerSong:
     song_id: int = 0                    # VocaDB 歌曲 id（界面上点开用）
     source: str = "vocadb"              # vocadb / wiki
     page_exists: bool = False           # 链接目标在站上是不是现成页面
+    album_date: str = ""                # 最早一张「自社专辑」的发行日（算初出年用）
+    pv_ids: List[str] = field(default_factory=list)   # 稿件编号（sm… / YouTube id），查站内条目用
 
     @property
     def year(self) -> str:
-        """投稿年份（取不到就是空串）。"""
-        match = re.match(r"(\d{4})", str(self.date or ""))
-        return match.group(1) if match else ""
+        """初出年份：投稿年与自社专辑发行年取早（用户 2026-12-08 按 `Template:世界电力` 修订要求）。
+
+        实测两个方向都要满足，所以取 `min(投稿年, 自社专辑年)`：
+
+        * `Template:世界电力` 的 `夕景回廊`：自社专辑《コルディセプス》2025-04-26，
+          PV 是 2026-04-23 的新录版 —— 站上模板把它放在 **2025年**；
+        * `Template:Ruliea` 的 `憑いている`：VocaDB `publishDate` 2024-11-23、
+          PV 2025-06-13、自社专辑 `hologram` 2026 —— 站上模板放在 **2025年**
+          （单看 PV 年会是 2025、单看 publishDate 会是 2024，只有「最早官方投稿」对）。
+
+        `Various artists` 合辑不算自社（见 `own_album_date()`）。
+        """
+        values = [str(value or "") for value in (self.date, self.album_date)
+                  if re.match(r"\d{4}", str(value or ""))]
+        if not values:
+            return ""
+        return re.match(r"(\d{4})", min(values)).group(1)
 
     def target(self) -> str:
         """链接目标（`{{links}}` 里 `{{!}}` 左边那一半）。"""
@@ -643,11 +671,17 @@ def parse_publish_date(value) -> str:
     return normalise_date(str(value or "").split("T")[0])
 
 
-def song_from_vocadb(item: dict) -> ProducerSong:
-    """VocaDB 的一首歌 → `ProducerSong`（中文名不在 VocaDB，留空）。"""
+def song_from_vocadb(item: dict, names: Sequence[str] = ()) -> ProducerSong:
+    """VocaDB 的一首歌 → `ProducerSong`（中文名不在 VocaDB，留空）。
+
+    `names` 是 P主 的名字（VocaDB 名字 / 模板名），用来在 song 的 `albums` 里认「自社专辑」，
+    见 `own_album_date()`；不传就只按 PV 年排序（旧行为）。
+    """
     return ProducerSong(ja=str(item.get("defaultName") or item.get("name") or "").strip(),
                         date=pv_date(item) or parse_publish_date(item.get("publishDate")),
-                        song_id=int(item.get("id") or 0), source="vocadb")
+                        song_id=int(item.get("id") or 0), source="vocadb",
+                        album_date=own_album_date(item, names),
+                        pv_ids=video_ids(item))
 
 
 def pv_date(item: dict) -> str:
@@ -684,6 +718,16 @@ def has_real_pv(item: dict) -> bool:
     return not all(is_auto_upload(pv) for pv in pvs)
 
 
+def has_video_pv(item: dict) -> bool:
+    """有没有「视频平台上的真人投稿」PV（Nico / YouTube，且不是 `… - Topic` 代传）。"""
+    for pv in item.get("pvs") or []:
+        if is_auto_upload(pv):
+            continue
+        if str(pv.get("service") or "").strip() in VIDEO_SERVICES:
+            return True
+    return False
+
+
 def is_own_album(item: dict, artist_id: int) -> bool:
     """这张专辑算不算这位 P主 自己的（合辑 / 只是挂名支持都不算）。
 
@@ -703,6 +747,67 @@ def is_own_album(item: dict, artist_id: int) -> bool:
     if credits and all(bool(a.get("isSupport")) for a in credits):
         return False
     return True
+
+
+def own_album_date(item: dict, names: Sequence[str] = ()) -> str:
+    """这首歌收录过的最早一张「**自社专辑**」的发行日（`YYYY-MM-DD`），没有就空串。
+
+    为什么需要它：VocaDB 的 `publishDate` 对专辑曲写的是专辑发行日，而不少歌会先出
+    专辑、后出 PV（或反过来出重录版 PV）。站上模板按「初出」归年，所以两边都要看，
+    见 `ProducerSong.year`。
+
+    ⚠️ 只在 **song** 响应的 `albums` 里判断（没有 `artists` 数组），所以「自社」只能靠
+    `artistString`：实测 `世界電力, kojika, bal feat. various` 算自社（里面有他自己的
+    非支持署名），`Various artists` 那种合辑不算 —— 与 `is_own_album()` 的判定一致。
+    """
+    wanted = [_fold(name) for name in names if str(name or "").strip()]
+    dates: List[str] = []
+    for album in item.get("albums") or []:
+        credit = str(album.get("artistString") or "").strip()
+        if not credit or credit.lower() == VARIOUS_ARTISTS:
+            continue
+        # 只看「主署名」那一段：`Someone feat. 世界電力` 里 P主 只是客串，不算自社专辑
+        main = re.split(r"\s+feat\.|\s+featuring\s+", credit, maxsplit=1,
+                        flags=re.IGNORECASE)[0]
+        if not any(name and name in _fold(main) for name in wanted):
+            continue
+        value = _album_release_date(album)
+        if value:
+            dates.append(value)
+    return min(dates) if dates else ""
+
+
+def _fold(text: str) -> str:
+    """比对用的写法：NFKC + 去空白 + 小写（`世界電力` / `世界电力` 不混用，只做宽度归一）。"""
+    return unicodedata.normalize("NFKC", str(text or "")).replace(" ", "").lower()
+
+
+def _album_release_date(album: dict) -> str:
+    """VocaDB 专辑的 `releaseDate {year, month, day, isEmpty}` → `YYYY-MM-DD`（不全就空串）。"""
+    release = album.get("releaseDate") or {}
+    if release.get("isEmpty"):
+        return ""
+    try:
+        year = int(release.get("year") or 0)
+        month = int(release.get("month") or 0)
+        day = int(release.get("day") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if year < 1900 or not (1 <= month <= 12) or not (1 <= day <= 31):
+        return ""
+    return "%04d-%02d-%02d" % (year, month, day)
+
+
+def video_ids(item: dict) -> List[str]:
+    """这首歌的稿件编号（`sm…` / `so…` / YouTube id），PV 顺序；查站内条目用。"""
+    ids: List[str] = []
+    for pv in item.get("pvs") or []:
+        if is_auto_upload(pv):
+            continue
+        value = str(pv.get("pvId") or "").strip()
+        if value and value not in ids:
+            ids.append(value)
+    return ids
 
 
 def _credit_artist_id(credit: dict) -> int:
@@ -755,8 +860,12 @@ def is_own_song(item: dict, artist_id: int) -> bool:
     return bool(roles & PRODUCER_ROLES)
 
 
-def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES) -> List[ProducerSong]:
-    """取该 P主的原创投稿曲目（有 PV 的），按投稿日期从早到晚。
+def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES,
+                names: Sequence[str] = ()) -> List[ProducerSong]:
+    """取该 P主的投稿曲目（原创 + 重制版，有 PV 的），按初出日期从早到晚。
+
+    `names` 是 P主 的名字，用来在 `albums` 里认「自社专辑」（见 `own_album_date()`），
+    影响 `ProducerSong.year`：`min(投稿年, 自社专辑年)`。
 
     不收三类（用户 2026-10 / 2026-09 要求）：
 
@@ -768,20 +877,26 @@ def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES) -> List[ProducerSong
     seen = set()
     skipped: List[str] = []
     support_only: List[str] = []
+    audio_remaster: List[str] = []
     for page in range(max_pages):
         data = _get_json(VOCADB_SONG_URL, **{
             "artistId[]": artist_id, "start": page * PAGE_SIZE, "maxResults": PAGE_SIZE,
             "getTotalCount": "true", "sort": "PublishDate", "lang": "Default",
-            "fields": "Names,PVs,Artists", "songTypes": "Original", "onlyWithPvs": "true",
-            "artistParticipationStatus": "Everything"})
+            "fields": "Names,PVs,Artists,Albums", "songTypes": SONG_TYPES,
+            "onlyWithPvs": "true", "artistParticipationStatus": "Everything"})
         items = data.get("items") or []
         for item in items:
-            song = song_from_vocadb(item)
+            song = song_from_vocadb(item, names)
             if not song.ja or song.ja in seen:
                 continue
             seen.add(song.ja)
             if not has_real_pv(item):
                 skipped.append(song.ja)
+                continue
+            # 只有音频平台 PV 的重制版（Bandcamp 之类）不算投稿，见 VIDEO_SERVICES 的注释
+            if str(item.get("songType") or "").strip().lower() == "remaster" \
+                    and not has_video_pv(item):
+                audio_remaster.append(song.ja)
                 continue
             if not is_own_song(item, artist_id):
                 support_only.append(song.ja)
@@ -795,6 +910,9 @@ def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES) -> List[ProducerSong
     if support_only:
         logging.info("跳过了%d首他只有「参与」署名（不是他当制作人）的曲目：%s",
                      len(support_only), "、".join(support_only))
+    if audio_remaster:
+        logging.info("跳过了%d首只有音频平台PV的重制版：%s",
+                     len(audio_remaster), "、".join(audio_remaster))
     return sort_songs(songs)
 
 
@@ -838,7 +956,7 @@ def fetch_works(query: str, artist: Optional[ProducerArtist] = None) -> Producer
     if artist is None:
         return ProducerWork()
     work = ProducerWork(artist=artist)
-    work.songs = fetch_songs(artist.id)
+    work.songs = fetch_songs(artist.id, names=[artist.name])
     work.albums = fetch_albums(artist.id)
     return work
 
@@ -952,6 +1070,73 @@ def canonicalise_names(songs: Iterable[ProducerSong], extra: Sequence[str] = ())
     return changed
 
 
+# 按稿件编号查站内条目（一次按 sm 号精确定位，比拼标题可靠；P主 之间也能共用）
+_VIDEO_NAME_CACHE: Dict[str, Tuple[str, str]] = {}
+
+
+def _page_by_video_id(pv_ids: Sequence[str], ja: str) -> Tuple[str, str]:
+    """用稿件编号在站上搜歌曲条目 → `(标题, 正文)`；找不到返回 `("", "")`。"""
+    for pv_id in list(pv_ids)[:2]:
+        cache_key = str(pv_id)
+        hit = _VIDEO_NAME_CACHE.get(cache_key)
+        if hit is None:
+            hit = ("", "")
+            for title, text in wiki_api.search_pages_with_text(f'insource:"{cache_key}"',
+                                                               limit=3):
+                if page_is_song_entry(title, text, ja):
+                    hit = (title, text)
+                    break
+            _VIDEO_NAME_CACHE[cache_key] = hit
+        if hit[0]:
+            return hit
+    return "", ""
+
+
+def declared_chinese_name(text: str, ja: str) -> str:
+    """条目自己声明的歌名里，那个「中文名」（`|歌曲名称 = {{lj|ことばに花束を}}<br>言语汇成花束`）。
+
+    只取条目**自己写着**的名字（`declared_song_names()`），不猜标题；与日文原名签名相同的
+    跳过（`{{lj|或}}` 这种就是日文本身）。
+    """
+    signatures = {_signature(ja)}
+    for value in declared_song_names(text):
+        if is_chinese_name(value) and _signature(value) not in signatures:
+            return value
+    return ""
+
+
+def resolve_by_video_ids(songs: Sequence[ProducerSong], limit: int = 40) -> int:
+    """按稿件编号补中文条目名（`resolve_from_wiki()` 末尾调用）；返回补了几条。
+
+    为什么要有这一条通道：P主 条目里的 `{{Producer_Song}}` 不一定记全（实测 `世界電力`
+    的条目没写 `ことばに花束を`，但 `言语汇成花束` 页面里 Songbox 的 `nnd_id` 就是它的
+    稿件编号），而搜日文标题又会被 `{{lj|}}` / 全半角 / NFD 之类搞乱。
+    `insource:"sm…"` 一次就能把「稿件编号 → 歌曲条目」定死，再用 `page_is_song_entry()`
+    核对日文名，最后从条目自己的声明里取中文名。
+    """
+    filled = 0
+    checked = 0
+    for song in songs:
+        if song.cn or not str(song.ja or "").strip() or not song.pv_ids:
+            continue
+        if checked >= limit:
+            break
+        checked += 1
+        ja = unicodedata.normalize("NFC", str(song.ja).strip())
+        title, text = _page_by_video_id(song.pv_ids, ja)
+        if not title:
+            continue
+        chinese = declared_chinese_name(text, ja)
+        if not chinese:
+            continue
+        song.cn = chinese
+        song.page_exists = True
+        filled += 1
+    if filled:
+        logging.info("按稿件编号补了%d首曲子的中文条目名", filled)
+    return filled
+
+
 def resolve_from_wiki(work: ProducerWork, page_name: str = "") -> ProducerWork:
     """用 P主条目 + 批量存在性检查补全中文条目名（不联网搜索，快）。
 
@@ -969,6 +1154,9 @@ def resolve_from_wiki(work: ProducerWork, page_name: str = "") -> ProducerWork:
     targets = list(dict.fromkeys(song.target() for song in work.songs if song.target()))
     if targets:
         mark_existing(work.songs, wiki_api.fetch_pages_text(targets))
+    # 最后再按稿件编号补一轮：P主 条目没记的、中文名只在 Songbox 里写着的（实测 #68 后
+    # `世界電力` 的 `言语汇成花束`），靠上面按名字的通道补不到。
+    resolve_by_video_ids(work.songs)
     return work
 
 
@@ -1270,6 +1458,15 @@ def fill_missing_names(songs: Sequence[ProducerSong], producer="",
             continue
         if progress is not None:
             progress(f"（{index}/{len(songs)}）搜索「{song.ja}」…")
+        if song.pv_ids:
+            ja = unicodedata.normalize("NFC", str(song.ja).strip())
+            title, text = _page_by_video_id(song.pv_ids, ja)
+            chinese = declared_chinese_name(text, ja) if title else ""
+            if chinese:
+                song.cn = chinese
+                song.page_exists = True
+                filled += 1
+                continue
         title = search_page_by_song(song, names)
         if title:
             song.cn = title
