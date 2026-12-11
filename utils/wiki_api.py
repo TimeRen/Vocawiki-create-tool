@@ -751,7 +751,7 @@ def redirect_targets(titles) -> Dict[str, str]:
         try:
             response = login.get_api_session().get(api_url(), params={
                 "action": "query", "titles": "|".join(batch), "redirects": "1",
-                "prop": "info", "format": "json", "formatversion": "2",
+                "prop": "info|pageprops", "format": "json", "formatversion": "2",
             }, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
             payload = response.json()
@@ -761,9 +761,14 @@ def redirect_targets(titles) -> Dict[str, str]:
         query = payload.get("query") or {}
         normalized = {item.get("from"): item.get("to")
                       for item in query.get("normalized") or []}
+        # 重定向到消歧义页的不算「真条目名」（实测 `とりかご` → `鸟笼`，而 `鸟笼` 是
+        # 消歧义页；用户 2026-12-11 把它手改成真条目 `鸟笼(椿)`）。
+        disambig = {str(page.get("title") or "")
+                    for page in query.get("pages") or []
+                    if "disambiguation" in (page.get("pageprops") or {})}
         for item in query.get("redirects") or []:
             source, target = item.get("from"), item.get("to")
-            if not (source and target):
+            if not (source and target) or target in disambig:
                 continue
             mapping[source] = target
             for original, resolved in normalized.items():   # 下划线 / 首字母大小写的写法
