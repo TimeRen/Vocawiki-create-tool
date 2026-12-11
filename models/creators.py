@@ -92,25 +92,26 @@ def merge_composer_lyricist(staffs: Dict[str, List[Person]]) -> None:
 
 # 「曲绘」与「PV制作」是同一个（同一批）人时，栏名这么写（参 voca.wiki《学习室》：
 # `|group2 = 曲绘、PV制作`）。**只有这两栏单独并在一起时**才换成 `、`：同一个人还兼着别的角色时
-# 一律用 `</br>` 连（参《Poolside Daydream》的 `作曲<br/>编曲<br/>作词<br/>曲绘<br/>PV`）。
+# 一律用 `<br/>` 连（参《Poolside Daydream》的 `作曲<br/>编曲<br/>作词<br/>曲绘<br/>PV`；
+# `</br>` 是非法标签，站上旧页面里有过这种写法，这里统一成 `<br/>`）。
 MERGED_ROLE_PAIRS = (("曲绘", "PV制作"),)
 
-# 同一个人占了几栏就并成一栏，栏名按 `role_priority` 顺序用 `</br>` 连起来。
+# 同一个人占了几栏就并成一栏，栏名按 `role_priority` 顺序用 `<br/>` 连起来。
 # 用户 2026-10-12 对照 voca.wiki《Gimme Money》diff 260901 要求（Yopi 一个人写 作曲 / 编曲 / 混音）：
 #
-#     |group1 = 作曲</br>编曲</br>混音
+#     |group1 = 作曲<br/>编曲<br/>混音
 #     |list1 = Yopi
 #
 # 用户随后又要求「同一个人不管什么角色都并成一栏」，所以**不做角色白名单**：作词与曲绘
 # 是同一个人时也并（站上《伪造少女》的 `部分作词<br>曲绘` 就是这个写法；
-# 《无可奈何》`编曲</br>混音</br>母带处理</br>乐器演奏》、《Front Glass ni chou à la crème》
-# `调教</br>混音</br>母带处理》则是同一类的另外两例）。
+# 《无可奈何》`编曲<br/>混音<br/>母带处理<br/>乐器演奏》、《Front Glass ni chou à la crème》
+# `调教<br/>混音<br/>母带处理》则是同一类的另外两例）。
 
 
 def merge_person_rows(rows: List[Staff]) -> List[Staff]:
     """同一个（同一批）人占了几栏时并成一栏（`rows` 要已按 `role_priority` 排好序）。
 
-    栏名 = 这几个角色按出现顺序（也就是 `role_priority` 顺序）用 `</br>` 连接，合并后落在
+    栏名 = 这几个角色按出现顺序（也就是 `role_priority` 顺序）用 `<br/>` 连接，合并后落在
     这一组里**最靠前**那一栏的位置上。是不是「同一批人」按**名字集合**判断：
     作曲 `A` 与 编曲 `A` 并；`作曲 A` 与 `编曲 A、B` 不并（多出来的人不能被吞掉）。
     """
@@ -121,7 +122,7 @@ def merge_person_rows(rows: List[Staff]) -> List[Staff]:
         if people and key in index_of:
             index = index_of[key]
             label, kept = merged[index]
-            merged[index] = (f"{label}</br>{role}", kept)
+            merged[index] = (f"{label}<br/>{role}", kept)
             continue
         if people:
             index_of[key] = len(merged)
@@ -152,7 +153,7 @@ def merge_staff_rows(rows: List[Staff]) -> List[Staff]:
 
     - 「编曲」的人**全都已经在「词曲」那一栏里** → 丢掉「编曲」栏（人还在词曲里，
       参 voca.wiki《小小星座》的要求）；
-    - **不分角色**：同一个（同一批）人身兼数职就并成一栏，栏名按角色顺序用 `</br>` 连起来
+    - **不分角色**：同一个（同一批）人身兼数职就并成一栏，栏名按角色顺序用 `<br/>` 连起来
       （见 `merge_person_rows`；用户 2026-10-12 要求「不管什么角色都并成一栏」）；
     - 并出来正好是「曲绘」+「PV制作」两栏时，栏名改写成「曲绘、PV制作」
       （参《学习室》；用户 2026-09 对照《小小星座》要求）。
@@ -170,7 +171,7 @@ def merge_staff_rows(rows: List[Staff]) -> List[Staff]:
         merged = [(role, people) for role, people in merged
                   if not (role == "编曲" and all(person.name in composer_names for person in people))]
     merged = merge_person_rows(merged)
-    labels = {f"{first}</br>{second}": f"{first}、{second}"
+    labels = {f"{first}<br/>{second}": f"{first}、{second}"
               for first, second in MERGED_ROLE_PAIRS}
     return [(labels.get(role, role), people) for role, people in merged]
 

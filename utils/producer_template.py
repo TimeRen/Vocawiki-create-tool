@@ -17,7 +17,7 @@
     |titlestyle = background:#94ceda;color:#006CAD
     |groupstyle = background:#575134;color:#FFF
 
-    |group1 = 投稿的</br>原创曲目
+    |group1 = 投稿的<br/>原创曲目
     |list1 = {{Navbox subgroup          ← 实测也写作 {{Navbox_subgroup}}
         |groupstyle =width:auto;background:#c8b492;color:
 
@@ -227,8 +227,9 @@ PRODUCER_CATEGORY = "[[分类:P主模板]]"
 # 曲目那一格的分组名。只收「他是制作人」的曲目（见 `is_own_song`）。
 # ⚠️ 历史：照 `Template:雄之助` 写成「投稿的<br>原创曲目」→ 列表里混进「参与曲目」后
 # 用户手改成「原创/参与曲目」→ 2026-09 用户要求把参与曲目全删掉，分组名又改回来，
-# 写法用用户给的「投稿的</br>原创曲目」（`</br>`，跟他手改模板时的写法一致）。
-SONG_GROUP_TITLE = "投稿的</br>原创曲目"
+# 写法用「投稿的<br/>原创曲目」：`</br>` 是非法标签（站上旧页面里有过这种写法），
+# 统一写 `<br/>`。
+SONG_GROUP_TITLE = "投稿的<br/>原创曲目"
 ALBUM_GROUP_TITLE = "专辑"
 UNKNOWN_YEAR_TITLE = "其他"
 SECTION_LINK_PREFIX = "#"      # linksplit 的 c=#
@@ -252,8 +253,12 @@ DEFAULT_STYLES: Dict[str, str] = {
 # 「== 注释 ==」这类小节标题（`== 注释与外部链接 ==`、`==注释==` 都算）
 NOTE_HEADING_RE = re.compile(r"^={2,}\s*(?:注\s*释|注\s*解|注\s*釋|参\s*考|參\s*考)[^=\n]*=+\s*$",
                              re.MULTILINE)
-# 注释小节里的 `<references/>` 行（新模板插在它后面）
-REFERENCES_RE = re.compile(r"^\s*<references\s*/>\s*$", re.IGNORECASE)
+# 注释小节里的参考文献行（新模板插在它后面）：`<references/>` 或 `{{reflist}}`。
+# 实测（条目「耻」修订 295110）：用户把模板从 `{{reflist}}` 上方挪到了下方 ——
+# 那条页面写的是 `{{reflist}}` 而不是 `<references/>`，原来的正则匹配不到就插到标题下面了。
+REFERENCES_RE = re.compile(
+    r"^\s*(?:<references\s*/>|\{\{\s*reflist\s*(?:\|[^{}]*)?\}\})\s*$",
+    re.IGNORECASE)
 # 歌曲条目的信息框：`{{VOCALOID Songbox}}` / `{{VOCALOID_Songbox}}` / `{{Synthesizer V Songbox}}` …
 # 用它把「只是提到这首歌」的页面挡在外面
 SONGBOX_RE = re.compile(r"\{\{\s*[^{}\n|]*Songbox", re.IGNORECASE)
@@ -1105,6 +1110,24 @@ def declared_chinese_name(text: str, ja: str) -> str:
     return ""
 
 
+def entry_link_name(title: str, text: str, ja: str) -> str:
+    """模板里这一项该链到哪个名字：**消歧义标题优先**于声明的中文名。
+
+    实测（用户 2026-12-11 拿 `Template:椿` rev 294124 报的）：`鸟笼` 是消歧义页，
+    真正的歌曲条目叫 `鸟笼(椿)`；按稿件编号搜到的是后者，所以链接目标直接用页面标题。
+    """
+    page = unicodedata.normalize("NFC", str(title or "").strip())
+    declared = declared_chinese_name(text or "", ja)
+    if page:
+        base = strip_disambig(page)
+        if declared:
+            if page != declared and base == strip_disambig(declared):
+                return page
+        elif _signature(page) != _signature(ja) and is_chinese_name(base):
+            return page
+    return declared
+
+
 def resolve_by_video_ids(songs: Sequence[ProducerSong], limit: int = 40) -> int:
     """按稿件编号补中文条目名（`resolve_from_wiki()` 末尾调用）；返回补了几条。
 
@@ -1126,7 +1149,7 @@ def resolve_by_video_ids(songs: Sequence[ProducerSong], limit: int = 40) -> int:
         title, text = _page_by_video_id(song.pv_ids, ja)
         if not title:
             continue
-        chinese = declared_chinese_name(text, ja)
+        chinese = entry_link_name(title, text, ja)
         if not chinese:
             continue
         song.cn = chinese
@@ -1461,7 +1484,7 @@ def fill_missing_names(songs: Sequence[ProducerSong], producer="",
         if song.pv_ids:
             ja = unicodedata.normalize("NFC", str(song.ja).strip())
             title, text = _page_by_video_id(song.pv_ids, ja)
-            chinese = declared_chinese_name(text, ja) if title else ""
+            chinese = entry_link_name(title, text, ja) if title else ""
             if chinese:
                 song.cn = chinese
                 song.page_exists = True
@@ -2295,7 +2318,8 @@ def _insert_template(text: str, template_name: str, call: str = "",
     具体位置（用户 2026-10 用真实编辑拍板，已按 `NEH#` 那几次编辑逐行核对）：
 
     * 条目里**已经有**这个模板 → 原样返回；
-    * 有「== 注释 ==」类小节 → 插到**小节里面**、`<references/>` 的下一行；
+    * 有「== 注释 ==」类小节 → 插到**小节里面**、参考文献行（`<references/>` 或
+      `{{reflist}}`，见 `REFERENCES_RE`）的下一行；
       ⚠️ **不是**插在注释标题上方（2026-10 之前就是这么写错的：`{{Ruliea}}` 被放在了
       `== 注释与外部链接 ==` 上面，用户手工改了三篇 —— 再见天才 / 曾想与你对称 / Last dinner）；
       ⚠️ 整节被 `<!-- -->` **注掉**时（页面还没参考文献）不能插进注释里（页面上看不见）：
@@ -2379,12 +2403,14 @@ def _insert_template(text: str, template_name: str, call: str = "",
         remain = "\n".join(_lines_without(lines, run_stop, movable)).rstrip("\n")
         before = f"{remain}\n\n" if remain.strip() else ""
 
-    # 小节里的落点：<references/> 后面；没有 <references/> 就紧跟标题
+    # 小节里的落点：参考文献行（<references/> / {{reflist}}）后面；没有就紧跟标题
     tail = after.split("\n")
     index = 1
+    anchor_line = ""
     for line_index, line in enumerate(tail[1:], start=1):
         if REFERENCES_RE.match(line):
             index = line_index + 1
+            anchor_line = line.strip()
             break
     # 落点后面紧跟的那一串模板行（与「从标题上方挪下来的」连成同一串）
     run_end = index
@@ -2394,7 +2420,7 @@ def _insert_template(text: str, template_name: str, call: str = "",
     offset = _insert_offset([line.strip() for line in run], position)
     new_after = "\n".join([*tail[:index], *run[:offset], *new_lines,
                            *run[offset:], *tail[run_end:]])
-    anchor = "小节的 <references/> 后面" if index > 1 else "注释小节里"
+    anchor = f"小节的 {anchor_line} 后面" if anchor_line else "注释小节里"
     note = f"插到{anchor}"
     if moved:
         note += f"，并把注释上方的 {moved} 个大家族模板一并挪了进来"

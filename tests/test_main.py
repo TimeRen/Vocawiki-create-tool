@@ -1987,12 +1987,12 @@ class StaffRowMergeTest(TestCase):
         self.assertEqual(1, body.count("月乃"))
 
     def test_more_roles_use_the_stacked_label(self):
-        """同一个人还兼着别的角色时不再写「曲绘、PV制作」，一律用 `</br>` 连
+        """同一个人还兼着别的角色时不再写「曲绘、PV制作」，一律用 `<br/>` 连
         （参 voca.wiki《Poolside Daydream》的 `作曲<br/>编曲<br/>作词<br/>曲绘<br/>PV`）。"""
         body = self._body([("作曲", self._people("月乃")),
                            ("曲绘", self._people("月乃")),
                            ("PV制作", self._people("月乃"))])
-        self.assertIn("|group1 = 作曲</br>曲绘</br>PV制作\n|list1 = {{lj|月乃}}\n", body)
+        self.assertIn("|group1 = 作曲<br/>曲绘<br/>PV制作\n|list1 = {{lj|月乃}}\n", body)
         self.assertNotIn("曲绘、PV制作", body)
 
     def test_different_people_keep_two_rows(self):
@@ -2018,13 +2018,13 @@ class StaffRowMergeTest(TestCase):
         """没有「词曲」栏时，作曲与编曲是同一个人 → 并成一栏（用户 2026-10-12 对照
         《Gimme Money》diff 260901 要求；旧实现会写成两张一样的表）。"""
         body = self._body([("作曲", self._people("A")), ("编曲", self._people("A"))])
-        self.assertIn("|group1 = 作曲</br>编曲\n|list1 = A\n", body)
+        self.assertIn("|group1 = 作曲<br/>编曲\n|list1 = A\n", body)
         self.assertEqual(1, body.count("|group1"))
         self.assertNotIn("|group2", body)
 
     def test_music_roles_of_one_person_merge_into_one_row(self):
         """《Gimme Money》diff 260901：Yopi 一个人写 作曲 / 编曲 / 混音 → 并成一栏，栏名按角色顺序用
-        `</br>` 连起来，并且落在**最靠前**那一栏的位置上。"""
+        `<br/>` 连起来，并且落在**最靠前**那一栏的位置上。"""
         body = self._body([("作曲", self._people("Yopi")),
                            ("作词", self._people("宛然サカナ")),
                            ("编曲", self._people("Yopi")),
@@ -2034,10 +2034,10 @@ class StaffRowMergeTest(TestCase):
                            ("曲绘", self._people("宛然サカナ")),
                            ("PV制作", self._people("藍瀬まなみ")),
                            ("演唱", self._people("鏡音リン"))])
-        self.assertIn("|group1 = 作曲</br>编曲</br>混音\n|list1 = Yopi\n", body)
+        self.assertIn("|group1 = 作曲<br/>编曲<br/>混音\n|list1 = Yopi\n", body)
         self.assertEqual(1, body.count("Yopi"))
         # 不分角色：宛然サカナ 的 作词 与 曲绘 也并成一栏
-        self.assertIn("|group2 = 作词</br>曲绘\n|list2 = {{lj|宛然サカナ}}\n", body)
+        self.assertIn("|group2 = 作词<br/>曲绘\n|list2 = {{lj|宛然サカナ}}\n", body)
         self.assertEqual(1, body.count("宛然サカナ"))
         self.assertIn("|group3 = 母带处理\n|list3 = OzaShin\n", body)
 
@@ -2048,7 +2048,7 @@ class StaffRowMergeTest(TestCase):
         """
         body = self._body([("作词", self._people("宛然サカナ")),
                            ("曲绘", self._people("宛然サカナ"))])
-        self.assertIn("|group1 = 作词</br>曲绘\n|list1 = {{lj|宛然サカナ}}\n", body)
+        self.assertIn("|group1 = 作词<br/>曲绘\n|list1 = {{lj|宛然サカナ}}\n", body)
         self.assertEqual(1, body.count("宛然サカナ"))
 
     def test_different_roles_of_different_people_stay_apart(self):

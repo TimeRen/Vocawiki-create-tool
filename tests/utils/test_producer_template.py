@@ -1014,7 +1014,7 @@ class BuildTemplateTest(unittest.TestCase):
         self.assertIn("|title={{colorlink|#006cad|雄之助}}", text)
         self.assertIn("{{#ifeq:{{{1}}}|collapsed", text)
         self.assertIn("|titlestyle = background:#94ceda;color:#006cad", text)
-        self.assertIn("|group1 = 投稿的</br>原创曲目", text)
+        self.assertIn("|group1 = 投稿的<br/>原创曲目", text)
         self.assertIn("|list1 = {{Navbox_subgroup", text)
         self.assertIn("|list1 = {{lj|{{links|时滞记录{{!}}ラグタイムレコード}}}}", text)
         self.assertIn("|list2 = {{lj|{{links|Navy|天堂中文{{!}}天堂}}}}", text)
@@ -1079,6 +1079,24 @@ class InsertTemplateTest(unittest.TestCase):
         self.assertEqual(new_text,
                          "正文\n\n== 注释与外部链接 ==\n<references/>\n{{Ruliea}}\n{{szri}}\n")
         self.assertIn("<references/> 后面", note)
+
+    def test_reflist_line_counts_as_the_references_line(self):
+        """条目「耻」修订 295110：那篇写的是 `{{reflist}}`，模板要插在它**后面**。
+
+        原来的正则只认 `<references/>`，匹配不到就插在注释标题下一行（跑到 `{{reflist}}`
+        上面去了），用户手工把模板挪到了下面。
+        """
+        text = "正文\n\n== 注释及外部链接 ==\n{{reflist}}\n{{已有的模板}}\n"
+        new_text, note = pt.insert_template(text, "Oyoida Kibisu")
+        self.assertEqual("正文\n\n== 注释及外部链接 ==\n{{reflist}}\n"
+                         "{{Oyoida Kibisu}}\n"
+                         "{{已有的模板}}\n", new_text)
+        self.assertIn("{{reflist}} 后面", note)
+
+    def test_reflist_with_parameters_counts_too(self):
+        text = "正文\n\n== 注释 ==\n{{reflist|30em}}\n"
+        new_text, _note = pt.insert_template(text, "Ruliea")
+        self.assertEqual("正文\n\n== 注释 ==\n{{reflist|30em}}\n{{Ruliea}}\n", new_text)
 
     def test_call_argument_writes_the_parameters(self):
         """`call=` 写在双层花括号里的整串（歌姬模板用得上）。"""
@@ -1752,6 +1770,30 @@ class VideoIdNameTest(unittest.TestCase):
             pt.resolve_by_video_ids([pt.ProducerSong(ja="ことばに花束を",
                                                      pv_ids=["sm41083262"])])
         self.assertEqual(0, again.call_count)
+
+    def test_a_disambiguated_page_title_becomes_the_link_target(self):
+        """`Template:椿` 修订 294124：`鸟笼` 是消歧义页，歌曲条目叫 `鸟笼(椿)`。
+
+        按稿件编号搜到的是后者 → 链接目标用页面标题，别用条目里声明的中文名（会指到消歧义页）。
+        """
+        page = ("{{VOCALOID Songbox\n|演唱 = {{lj|[[重音テト]]}}\n"
+                "|歌曲名称 = {{lj|とりかご}}<br/>鸟笼\n"
+                "|nnd_id = sm44673942\n|P主 = {{lj|[[椿]]}}\n}}\n")
+        songs = [pt.ProducerSong(ja="とりかご", pv_ids=["sm44673942"])]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[("鸟笼(椿)", page)]):
+            filled = pt.resolve_by_video_ids(songs)
+        self.assertEqual(1, filled)
+        self.assertEqual("鸟笼(椿)", songs[0].cn)
+        self.assertEqual("鸟笼(椿){{!}}とりかご", songs[0].link())
+
+    def test_entry_link_name_falls_back_to_the_declared_name(self):
+        page = ("{{VOCALOID Songbox\n|歌曲名称 = {{lj|ことばに花束を}}<br/>言语汇成花束\n"
+                "|nnd_id = sm41083262\n}}\n")
+        self.assertEqual("言语汇成花束", pt.entry_link_name("言语汇成花束", page, "ことばに花束を"))
+        # 页面标题就是日文原名时沿用声明的中文名（旧行为）
+        self.assertEqual("言语汇成花束",
+                         pt.entry_link_name("ことばに花束を", page, "ことばに花束を"))
 
     def test_resolve_by_video_ids_skips_a_page_for_another_song(self):
         page = "{{VOCALOID Songbox\n|歌曲名称 = {{lj|别的曲子}}<br>别的\n}}\n"
