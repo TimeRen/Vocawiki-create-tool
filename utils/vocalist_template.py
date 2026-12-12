@@ -2873,11 +2873,18 @@ def _sorted_by_date(songs: Sequence[VocalistSong]) -> List[VocalistSong]:
                                            song.ja or song.title))
 
 
-def _by_year(songs: Sequence[VocalistSong]) -> List[Tuple[str, List[VocalistSong]]]:
-    """按年份分组（数字年份在前、从早到晚；取不到年份的垫最后）。"""
+def _by_year(songs: Sequence[VocalistSong], rank: str = "",
+             station: str = "") -> List[Tuple[str, List[VocalistSong]]]:
+    """按年份分组（数字年份在前、从早到晚；取不到年份的垫最后）。
+
+    给了 `rank`/`station` 时用**这个站点自己的投稿年**（`place_years`）分组，而不是
+    歌曲级的最早年：`WAVE` 在 niconico 是 2012、YouTube 是 2019、bilibili 是 2023，
+    三站都写最早年会被一股脑塞进 2012 年小格（用户 2026-12-13 报的 Lily 模板）。
+    """
     buckets: Dict[str, List[VocalistSong]] = {}
     for song in songs:
-        buckets.setdefault(song.year or "其他", []).append(song)
+        year = (song.year_of(rank, station) if rank and station else "") or song.year
+        buckets.setdefault(year or "其他", []).append(song)
     keys = sorted(key for key in buckets if key.isdigit())
     keys += [key for key in buckets if not key.isdigit()]
     return [(key, buckets[key]) for key in keys]
@@ -3022,13 +3029,13 @@ def _next_indent(indent: str) -> str:
 
 
 def _station_value(songs: Sequence[VocalistSong], with_years: bool, styles: Dict[str, str],
-                   indent: str) -> object:
+                   indent: str, rank: str = "", station: str = "") -> object:
     """一个站点格：不分年份 → 一行曲目；分年份 → 再套一层年份小格。"""
     if not with_years:
         return _songs_line(_sorted_by_date(songs), indent)
     inner = _next_indent(indent)
     groups = [(f"{year}年", _songs_line(_sorted_by_date(items), inner))
-              for year, items in _by_year(songs)]
+              for year, items in _by_year(songs, rank, station)]
     return _subgroup(groups, styles, indent)
 
 
@@ -3042,7 +3049,8 @@ def _song_value(songs: Sequence[VocalistSong], with_years: bool, styles: Dict[st
                            _other_value(songs, styles, _next_indent(indent), other_years)))
             continue
         stations = [(station, _station_value(items, with_years, styles,
-                                            _next_indent(_next_indent(indent))))
+                                            _next_indent(_next_indent(indent)),
+                                            rank, station))
                     for station, items in _stations_of(station_map)]
         groups.append((_rank_label(rank), _subgroup(stations, styles, _next_indent(indent))))
     return _subgroup(groups, styles, indent)
@@ -3409,7 +3417,7 @@ def _rank_value(rank: str, station_map: Dict[str, List[VocalistSong]],
             continue
         buckets: Dict[str, List[VocalistSong]] = {}
         for song in items:
-            buckets.setdefault(str(song.year or ""), []).append(song)
+            buckets.setdefault(str(song.year_of(rank, station) or song.year or ""), []).append(song)
         keys = sorted(key for key in buckets if key.isdigit())
         keys += [key for key in buckets if not key.isdigit()]
         # 合并子页里**总是**套一层年份小栏（照站上：哪怕这一站只有一年）

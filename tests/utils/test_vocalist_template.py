@@ -2439,3 +2439,66 @@ class SubpagesOnlyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PlaceYearGroupingTest(unittest.TestCase):
+    """单页模板里各站点的年份小格，用**这个站点自己的投稿年**。
+
+    用户 2026-12-13 报的 Lily：`WAVE` 在 niconico 是 2012 年投稿、YouTube 是 2019、
+    bilibili 是 2023，工具却三站全塞进 `2012年` 小格 —— `_by_year()` 原来只看
+    歌曲级的最早投稿年（`song.year`），没看 `place_years`。
+    """
+
+    def _work(self) -> vt.VocalistWork:
+        return vt.VocalistWork(name="Lily", engine="VOCALOID", split=False, songs=[
+            vt.VocalistSong(
+                title="WAVE", ja="WAVE", year="2012", date="2012-09-22",
+                places=[(vt.RANK_LEGEND, vt.STATION_NICO),
+                        (vt.RANK_LEGEND, vt.STATION_YOUTUBE),
+                        (vt.RANK_LEGEND, vt.STATION_BILIBILI)],
+                place_years={(vt.RANK_LEGEND, vt.STATION_NICO): "2012",
+                             (vt.RANK_LEGEND, vt.STATION_YOUTUBE): "2019",
+                             (vt.RANK_LEGEND, vt.STATION_BILIBILI): "2023"})])
+
+    def test_by_year_uses_the_station_year(self):
+        songs = self._work().songs
+        self.assertEqual([("2012", songs)], vt._by_year(songs, vt.RANK_LEGEND, vt.STATION_NICO))
+        self.assertEqual([("2019", songs)], vt._by_year(songs, vt.RANK_LEGEND, vt.STATION_YOUTUBE))
+        self.assertEqual([("2023", songs)], vt._by_year(songs, vt.RANK_LEGEND, vt.STATION_BILIBILI))
+
+    def test_by_year_falls_back_to_the_song_year(self):
+        song = vt.VocalistSong(title="旧曲", ja="旧曲", year="2010", date="2010-01-01",
+                               places=[(vt.RANK_LEGEND, vt.STATION_YOUTUBE)])
+        self.assertEqual([("2010", [song])],
+                         vt._by_year([song], vt.RANK_LEGEND, vt.STATION_YOUTUBE))
+
+    def test_station_cell_groups_by_its_own_year(self):
+        songs = self._work().songs
+        youtube = "".join(vt._station_value(songs, True, {}, "", vt.RANK_LEGEND,
+                                           vt.STATION_YOUTUBE))
+        self.assertIn("|group1 = 2019年", youtube)
+        self.assertNotIn("2012年", youtube)
+        bilibili = "".join(vt._station_value(songs, True, {}, "", vt.RANK_LEGEND,
+                                             vt.STATION_BILIBILI))
+        self.assertIn("|group1 = 2023年", bilibili)
+        self.assertNotIn("2012年", bilibili)
+
+    def test_main_template_puts_wave_in_each_stations_year(self):
+        text = vt.build_main_template(self._work())
+        self.assertIn("2012年", text)
+        self.assertIn("2019年", text)
+        self.assertIn("2023年", text)
+        # YouTube 那一格下面是 2019 年、bilibili 是 2023 年（不是三站都 2012）
+        youtube = text[text.index("|group2 = YouTube"):text.index("|group3 = bilibili")]
+        self.assertIn("2019年", youtube)
+        self.assertNotIn("2012年", youtube)
+        bilibili = text[text.index("|group3 = bilibili"):]
+        self.assertIn("2023年", bilibili)
+        self.assertNotIn("2012年", bilibili)
+
+    def test_merged_page_groups_by_each_stations_year(self):
+        songs = self._work().songs
+        value = vt._rank_value(vt.RANK_LEGEND, {vt.STATION_YOUTUBE: songs}, {}, by_year=True)
+        text = "".join(value)
+        self.assertIn("|group1 = 2019年", text)
+        self.assertNotIn("2012年", text)
+
