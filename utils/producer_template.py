@@ -203,6 +203,9 @@ PAGE_SIZE = 100                # VocaDB 一页最多 100 条
 # 原始曲目 + 重制版。只查 `Original` 会漏掉 `或`（S/920820，Remaster）；站上已验证的
 # `Template:Ruliea` 收的 `人間ですが。` 同样在 VocaDB 是 Remaster，说明这是补现存缺口。
 SONG_TYPES = "Original,Remaster"
+# 混音版（Remix）单独再查一次：只收「原曲制作人也是本人」的（用户 2026-12-12 按
+# `Template:TakoyakiKZY` 的修订要求：收《悶》，不收《メルト》这类他混别人歌的）。
+REMIX_SONG_TYPE = "Remix"
 # 「重制版」只有在视频平台（Nico / YouTube）有真人投稿 PV 时才收：实测 `世界電力` 的
 # `the world is not mine`（S/783956）是 `世界はわたし以外のもの` 的英文重制版，PV 只有
 # Bandcamp + YouTube Topic 代传，站上模板也没有它；而 `或`（S/920820）有 Nico 投稿、
@@ -493,6 +496,7 @@ class ProducerSong:
     page_exists: bool = False           # 链接目标在站上是不是现成页面
     album_date: str = ""                # 最早一张「自社专辑」的发行日（算初出年用）
     pv_ids: List[str] = field(default_factory=list)   # 稿件编号（sm… / YouTube id），查站内条目用
+    song_type: str = ""                 # VocaDB 曲目类型：Original / Remaster / Remix（收混音版时用）
 
     @property
     def year(self) -> str:
@@ -679,17 +683,26 @@ def parse_publish_date(value) -> str:
     return normalise_date(str(value or "").split("T")[0])
 
 
+def _nfc(text: str) -> str:
+    """NFC 归一（VocaDB 会返回分解形假名，见 `song_from_vocadb()`）。"""
+    return unicodedata.normalize("NFC", str(text or "")).strip()
+
+
 def song_from_vocadb(item: dict, names: Sequence[str] = ()) -> ProducerSong:
     """VocaDB 的一首歌 → `ProducerSong`（中文名不在 VocaDB，留空）。
 
     `names` 是 P主 的名字（VocaDB 名字 / 模板名），用来在 song 的 `albums` 里认「自社专辑」，
     见 `own_album_date()`；不传就只按 PV 年排序（旧行为）。
+
+    名字统一 NFC：VocaDB 对部分假名返回分解形（`サマーテ` + 浊点），直接拼进模板会与站上
+    （NFC）不一致（用户 2026-12-12 拿 `Template:TakoyakiKZY` 的修订指出）。
     """
-    return ProducerSong(ja=str(item.get("defaultName") or item.get("name") or "").strip(),
+    return ProducerSong(ja=_nfc(item.get("defaultName") or item.get("name") or ""),
                         date=pv_date(item) or parse_publish_date(item.get("publishDate")),
                         song_id=int(item.get("id") or 0), source="vocadb",
                         album_date=own_album_date(item, names),
-                        pv_ids=video_ids(item))
+                        pv_ids=video_ids(item),
+                        song_type=str(item.get("songType") or "").strip())
 
 
 def pv_date(item: dict) -> str:
@@ -868,50 +881,98 @@ def is_own_song(item: dict, artist_id: int) -> bool:
     return bool(roles & PRODUCER_ROLES)
 
 
+def is_self_remix(item: dict, artist_id: int, origin_cache: dict = None) -> bool:
+    """这首 Remix 混的是不是**他自己**的原曲（用户 2026-12-12 按 `Template:TakoyakiKZY` 要求）。
+
+    站上模板收《悶》——VocaDB 里是 Remix，原曲是他自己的未公开 demo；但他混别人歌的
+    Remix（メルト / ルージュの伝言 / ブレインロット …）不能进模板。
+    判定：`originalVersionId` → 取原曲署名，同一 artist 的 roles 命中 `PRODUCER_ROLES`
+    才算（与 `is_own_song()` 同一口径）。查询失败按「不是」处理：宁可漏收一首（用户可手补），
+    不要误收别人的歌。
+    """
+    origin_id = int(item.get("originalVersionId") or 0)
+    if not origin_id:
+        return False
+    cache = {} if origin_cache is None else origin_cache
+    if origin_id not in cache:
+        try:
+            cache[origin_id] = _get_json(f"{VOCADB_SONG_URL}/{origin_id}", fields="Artists")
+        except Exception as e:                  # noqa: BLE001 - 网络问题按「不是」处理
+            logging.warning("查不到《%s》的原曲署名（%s），先不当作他本人的混音版",
+                            item.get("defaultName") or "", e)
+            cache[origin_id] = None
+    origin = cache.get(origin_id)
+    if not isinstance(origin, dict):
+        return False
+    credits = [a for a in (origin.get("artists") or []) if _credit_artist_id(a) == artist_id]
+    if not credits:
+        return False
+    roles: set = set()
+    for credit in credits:
+        roles |= credit_roles(credit)
+    return bool(roles & PRODUCER_ROLES)
+
+
 def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES,
                 names: Sequence[str] = ()) -> List[ProducerSong]:
-    """取该 P主的投稿曲目（原创 + 重制版，有 PV 的），按初出日期从早到晚。
+    """取该 P主的投稿曲目（原创 + 重制版 + 本人混音版，有 PV 的），按初出日期从早到晚。
 
     `names` 是 P主 的名字，用来在 `albums` 里认「自社专辑」（见 `own_album_date()`），
     影响 `ProducerSong.year`：`min(投稿年, 自社专辑年)`。
 
-    不收三类（用户 2026-10 / 2026-09 要求）：
+    不收（用户 2026-10 / 2026-09 / 2026-12 要求）：
 
     * PV 全是「发行商代传的 YouTube 自动投稿」（`has_real_pv()`）；
     * 他不是制作人（只有 `Mastering` / `Animator` / `Illustrator` / `Other` … 署名，
-      见 `is_own_song()`）—— 「参与曲目」不进模板。
+      见 `is_own_song()`）—— 「参与曲目」不进模板；
+    * 混别人歌的 Remix（`is_self_remix()` 只看原曲署名里有没有他）。
+
+    重制版 / 混音版**与原创同名**时只写一条（`seen` 按标题去重）：站上
+    `Template:Takenoko_Shonen` 收着 `雨夜` 与 `雨夜(Retake ver.)` 两条不同标题的重制版，
+    说明改过名的重制版照收（实测 VocaDB S/294885、S/629338 都是 Remaster）。
     """
     songs: List[ProducerSong] = []
     seen = set()
     skipped: List[str] = []
     support_only: List[str] = []
     audio_remaster: List[str] = []
-    for page in range(max_pages):
-        data = _get_json(VOCADB_SONG_URL, **{
-            "artistId[]": artist_id, "start": page * PAGE_SIZE, "maxResults": PAGE_SIZE,
-            "getTotalCount": "true", "sort": "PublishDate", "lang": "Default",
-            "fields": "Names,PVs,Artists,Albums", "songTypes": SONG_TYPES,
-            "onlyWithPvs": "true", "artistParticipationStatus": "Everything"})
-        items = data.get("items") or []
-        for item in items:
-            song = song_from_vocadb(item, names)
-            if not song.ja or song.ja in seen:
-                continue
-            seen.add(song.ja)
-            if not has_real_pv(item):
-                skipped.append(song.ja)
-                continue
-            # 只有音频平台 PV 的重制版（Bandcamp 之类）不算投稿，见 VIDEO_SERVICES 的注释
-            if str(item.get("songType") or "").strip().lower() == "remaster" \
-                    and not has_video_pv(item):
-                audio_remaster.append(song.ja)
-                continue
-            if not is_own_song(item, artist_id):
-                support_only.append(song.ja)
-                continue
-            songs.append(song)
-        if len(items) < PAGE_SIZE:
-            break
+    other_remix: List[str] = []
+    origin_cache: dict = {}
+
+    def collect(song_types: str) -> None:
+        for page in range(max_pages):
+            data = _get_json(VOCADB_SONG_URL, **{
+                "artistId[]": artist_id, "start": page * PAGE_SIZE, "maxResults": PAGE_SIZE,
+                "getTotalCount": "true", "sort": "PublishDate", "lang": "Default",
+                "fields": "Names,PVs,Artists,Albums", "songTypes": song_types,
+                "onlyWithPvs": "true", "artistParticipationStatus": "Everything"})
+            items = data.get("items") or []
+            for item in items:
+                song = song_from_vocadb(item, names)
+                if not song.ja or song.ja in seen:
+                    continue
+                seen.add(song.ja)
+                kind = (song.song_type or "").strip().lower()
+                if not has_real_pv(item):
+                    skipped.append(song.ja)
+                    continue
+                # 只有音频平台 PV 的重制 / 混音版不算投稿，见 VIDEO_SERVICES 的注释
+                if kind in ("remaster", "remix") and not has_video_pv(item):
+                    audio_remaster.append(song.ja)
+                    continue
+                if not is_own_song(item, artist_id):
+                    support_only.append(song.ja)
+                    continue
+                if kind == "remix" and not is_self_remix(item, artist_id, origin_cache):
+                    other_remix.append(song.ja)
+                    continue
+                songs.append(song)
+            if len(items) < PAGE_SIZE:
+                break
+
+    collect(SONG_TYPES)
+    collect(REMIX_SONG_TYPE)
+
     if skipped:
         logging.info("跳过了%d首只有YouTube自动投稿的曲目：%s",
                      len(skipped), "、".join(skipped))
@@ -919,8 +980,16 @@ def fetch_songs(artist_id: int, max_pages: int = MAX_PAGES,
         logging.info("跳过了%d首他只有「参与」署名（不是他当制作人）的曲目：%s",
                      len(support_only), "、".join(support_only))
     if audio_remaster:
-        logging.info("跳过了%d首只有音频平台PV的重制版：%s",
+        logging.info("跳过了%d首只有音频平台PV的重制/混音版：%s",
                      len(audio_remaster), "、".join(audio_remaster))
+    if other_remix:
+        logging.info("跳过了%d首他混别人歌的Remix：%s",
+                     len(other_remix), "、".join(other_remix))
+    remix_added = [song.ja for song in songs
+                   if (song.song_type or "").strip().lower() == "remix"]
+    if remix_added:
+        logging.info("收录了%d首他自己原曲的混音版：%s",
+                     len(remix_added), "、".join(remix_added))
     return sort_songs(songs)
 
 
@@ -936,7 +1005,7 @@ def fetch_albums(artist_id: int) -> List[str]:
     rows: List[Tuple[str, str]] = []
     skipped: List[str] = []
     for item in data.get("items") or []:
-        name = str(item.get("name") or "").strip()
+        name = _nfc(item.get("name") or "")
         if not name:
             continue
         if not is_own_album(item, artist_id):

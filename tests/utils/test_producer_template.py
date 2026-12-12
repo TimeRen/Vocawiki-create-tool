@@ -358,10 +358,10 @@ class VocaDbTest(unittest.TestCase):
         self.assertEqual(pt.search_artists("  "), [])
 
     def test_fetch_songs_uses_array_param_and_sorts(self):
-        pages = {}
+        calls = []
 
         def handler(params):
-            pages["params"] = params
+            calls.append(params)
             return {"items": [SONG_ITEM,
                               {**SONG_ITEM, "id": 2, "defaultName": "早安",
                                "publishDate": "2020-01-01T00:00:00Z"}]}
@@ -369,15 +369,21 @@ class VocaDbTest(unittest.TestCase):
         with _patch_get({pt.VOCADB_SONG_URL: handler}):
             songs = pt.fetch_songs(23981)
         self.assertEqual([s.ja for s in songs], ["早安", "天堂"])       # 按日期从早到晚
-        self.assertEqual(pages["params"]["artistId[]"], 23981)
-        self.assertEqual(pages["params"]["songTypes"], pt.SONG_TYPES)   # Original,Remaster
-        self.assertEqual(pages["params"]["onlyWithPvs"], "true")
-        self.assertNotIn("artistId", pages["params"])                # 写成 artistId 会被静默忽略
+        first = calls[0]
+        self.assertEqual(first["artistId[]"], 23981)
+        self.assertEqual(first["songTypes"], pt.SONG_TYPES)             # Original,Remaster
+        self.assertEqual(first["onlyWithPvs"], "true")
+        self.assertNotIn("artistId", first)                          # 写成 artistId 会被静默忽略
+        # 混音版是单独一次查询（`REMIX_SONG_TYPE`）；两次都不重复取曲目
+        self.assertEqual({pt.SONG_TYPES, pt.REMIX_SONG_TYPE},
+                         {call["songTypes"] for call in calls})
 
     def test_fetch_songs_dedupes_and_pages(self):
         calls = []
 
         def handler(params):
+            if params["songTypes"] != pt.SONG_TYPES:      # 混音版那一轮不参与分页断言
+                return {"items": []}
             calls.append(params["start"])
             if params["start"] == 0:
                 return {"items": [SONG_ITEM] * 100}
@@ -1829,15 +1835,17 @@ class SongYearTest(unittest.TestCase):
         self.assertEqual(["音频原曲", "有投稿的重制"], [song.ja for song in songs])
 
     def test_fetch_songs_asks_for_remaster_too(self):
-        seen = {}
+        seen = {"songTypes": [], "fields": ""}
 
         def handler(params):
-            seen.update(params)
+            seen["songTypes"].append(params["songTypes"])
+            seen["fields"] = params["fields"]
             return {"items": []}
 
         with _patch_get({pt.VOCADB_SONG_URL: handler}):
             pt.fetch_songs(23981, names=["世界電力"])
-        self.assertIn("Remaster", seen["songTypes"])
+        self.assertIn("Remaster", seen["songTypes"][0])
+        self.assertIn("Remix", seen["songTypes"])
         self.assertIn("Albums", seen["fields"])
 
 
@@ -1929,6 +1937,101 @@ class VideoIdNameTest(unittest.TestCase):
         self.assertEqual(1, filled)
         self.assertEqual("言语汇成花束", songs[0].cn)
         self.assertEqual(0, by_title.call_count)
+
+
+
+class NormaliseNameTest(unittest.TestCase):
+    """名字统一 NFC（用户 2026-12-12 拿 `Template:TakoyakiKZY` 的修订指出）。"""
+
+    def test_song_name_is_normalised_to_nfc(self):
+        # VocaDB 对 S/346876 返回 `テ` + 浊点 这种分解形，直接拼进模板会和站上不一致
+        decomposed = "サマーテ\u3099ィストラクション"
+        song = pt.song_from_vocadb({"id": 346876, "defaultName": decomposed})
+        self.assertEqual("サマーディストラクション", song.ja)
+        self.assertNotIn("\u3099", song.ja)
+
+    def test_album_name_is_normalised_to_nfc(self):
+        payload = {"items": [{"name": "テ\u3099ヒ\u3099ル", "artistString": "P",
+                              "releaseDate": {"year": 2025, "month": 1, "day": 2}}]}
+        with _patch_get({pt.VOCADB_ALBUM_URL: payload}):
+            albums = pt.fetch_albums(1)
+        self.assertEqual(["デビル"], albums)
+
+
+class RemixSongTest(unittest.TestCase):
+    """收他自己原曲的混音版，跳过混别人歌的、与原创同名的（用户 2026-12-12 按 `Template:TakoyakiKZY`）。"""
+
+    ARTIST = 5
+
+    def _item(self, song_id, name, song_type="Remix", origin=0):
+        item = {"id": song_id, "defaultName": name, "songType": song_type,
+                "pvs": [{"service": "NicoNicoDouga", "author": "P",
+                         "pvId": f"sm{song_id}", "publishDate": "2025-08-22T00:00:00"}]}
+        if origin:
+            item["originalVersionId"] = origin
+        return item
+
+    def _origin(self, artist_id):
+        return {"artists": [{"artist": {"id": artist_id}, "roles": "Default"}]}
+
+    def _patch(self, songs, origins):
+        def fake(url, use_proxy=False, params=None, timeout=None, **kwargs):
+            if url.startswith(pt.VOCADB_SONG_URL + "/"):
+                origin_id = int(url.rsplit("/", 1)[1])
+                value = origins.get(origin_id)
+                return _Response("null" if value is None else value)
+            song_types = (params or {}).get("songTypes")
+            return _Response(songs.get(song_types, {"items": []}))
+        return mock.patch.object(pt, "http_get", side_effect=fake)
+
+    def _songs(self):
+        return {pt.SONG_TYPES: {"items": []}, pt.REMIX_SONG_TYPE: {"items": []}}
+
+    def test_a_self_remix_is_included(self):
+        songs = self._songs()
+        songs[pt.SONG_TYPES] = {"items": [self._item(1, "別夏", "Original")]}
+        songs[pt.REMIX_SONG_TYPE] = {"items": [self._item(2, "悶", origin=9)]}
+        with self._patch(songs, {9: self._origin(self.ARTIST)}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertIn("悶", got)
+
+    def test_a_remix_of_another_producer_is_skipped(self):
+        songs = self._songs()
+        songs[pt.REMIX_SONG_TYPE] = {"items": [self._item(2, "メルト", origin=9)]}
+        with self._patch(songs, {9: self._origin(999)}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertEqual([], got)
+
+    def test_a_remix_without_an_original_version_is_skipped(self):
+        songs = self._songs()
+        songs[pt.REMIX_SONG_TYPE] = {"items": [self._item(2, "おやすみ泣き声")]}
+        with self._patch(songs, {}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertEqual([], got)
+
+    def test_an_original_lookup_failure_keeps_the_remix_out(self):
+        songs = self._songs()
+        songs[pt.REMIX_SONG_TYPE] = {"items": [self._item(2, "悶", origin=9)]}
+        with self._patch(songs, {9: None}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertEqual([], got)
+
+    def test_a_remix_with_the_same_title_is_deduped(self):
+        songs = self._songs()
+        songs[pt.SONG_TYPES] = {"items": [self._item(1, "別夏", "Original")]}
+        songs[pt.REMIX_SONG_TYPE] = {"items": [self._item(2, "別夏", origin=9)]}
+        with self._patch(songs, {9: self._origin(self.ARTIST)}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertEqual(["別夏"], got)
+
+    def test_a_remaster_with_a_new_title_is_kept(self):
+        # 站上 `Template:Takenoko_Shonen` 收着 `雨夜` 与 `雨夜(Retake ver.)`
+        songs = self._songs()
+        songs[pt.SONG_TYPES] = {"items": [self._item(1, "雨夜", "Original"),
+                                          self._item(2, "雨夜(Retake ver.)", "Remaster", origin=1)]}
+        with self._patch(songs, {}):
+            got = [song.ja for song in pt.fetch_songs(self.ARTIST)]
+        self.assertEqual(["雨夜", "雨夜(Retake ver.)"], got)
 
 
 if __name__ == "__main__":
