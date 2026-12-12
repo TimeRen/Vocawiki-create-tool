@@ -1,0 +1,70 @@
+* 本模板收录在[[niconico]]等站点上[[VOCALOID]]分区投稿的[[巡音流歌|{{lj|巡音ルカ}}]]演唱的歌曲。
+* 本模板收录歌曲的暂定标准：
+:* 收录投稿至[[niconico]]上[[VOCALOID]]分区达到[[VOCALOID殿堂曲|殿堂]]（10万）及以上再生的歌曲。
+:* 因[[YouTube]]上曲目较多，收集资料等诸多不便'''暂时'''不给予详细收录。
+:* Vocawiki上'''已有条目'''的歌曲页面。
+* 按'''神话曲、传说曲、殿堂曲、其他'''四子类收录，每一子类内均按投稿时间顺序排列，并用<code><nowiki><!-- 注释 --></nowiki></code>标明其投稿时间。
+* 添加翻唱曲目时添加“{{ruby|{{0}}*{{0}}|星号}}”；特别地，如果该曲上无链接，则表示原曲非VOCALOID相关歌曲，或本wiki未收录该版本翻唱条目。
+* 被删除/非公开曲目添加“<del>删除线</del>”。
+* 每个子分组内的歌曲均按照投稿时间进行排序{{#if:{{#ifeq:{{SUBPAGENAME}}|doc||{{#titleparts:{{PAGENAME}}|1|2}}}}|。|，并有子模板分年份收录曲目，以避免模板冗长：
+<div>
+                <div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2009]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2009|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2010]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2010|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2011]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2011|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2012]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2012|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2013]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2013|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2014]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2014|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2015]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2015|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2016]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2016|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2017]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2017|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2018]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2018|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2019]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2019|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2020]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2020|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2021]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2021|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2022]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2022|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2023]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2023|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2024]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2024|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2025]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2025|编辑}}]</div>
+            </div><div style="display: inline-block; margin-bottom: 3px;">
+                <div style="width:18em; display: inline-block;">{{Space|-2}}{{Space|2}}[[Template:巡音流歌/2026]]</div>
+                <div style="width:8em; display: inline-block;">[{{指定页面编辑按钮|Template:巡音流歌/2026|编辑}}]</div>
+            </div>
+</div>}}
+* 本模板为避免页面冗长，默认折叠本模板。有需要可使用<code><nowiki>{{巡音流歌|state=uncollapsed}}</nowiki></code>对本模板进行展开。
+** 注意参数前有'''<code><nowiki>state=</nowiki></code>'''。
+* 本模板自带[[:Category:巡音流歌歌曲]]，若无需自动分类可选参数<code><nowiki>{{巡音流歌|nocate=1}}</nowiki></code>方式调用。
+* 若有遗漏或未来再有补充，欢迎随时编辑！<noinclude>[[Category:模板文档]]</noinclude>

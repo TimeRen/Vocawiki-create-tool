@@ -1,0 +1,27 @@
+{{#invoke:Nav|box
+|name = 巡音流歌
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span>
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFF
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|evenstyle = background:#F7FBFF;color:#202122;
+|liststyle = font-size:90%;
+|list1 = {{巡音流歌/2009|nocate=1|state=uncollapsed|child|noabove}}
+|list2 = {{巡音流歌/2010|nocate=1|state=uncollapsed|child|noabove}}
+|list3 = {{巡音流歌/2011|nocate=1|state=uncollapsed|child|noabove}}
+|list4 = {{巡音流歌/2012|nocate=1|state=uncollapsed|child|noabove}}
+|list5 = {{巡音流歌/2013|nocate=1|state=uncollapsed|child|noabove}}
+|list6 = {{巡音流歌/2014|nocate=1|state=uncollapsed|child|noabove}}
+|list7 = {{巡音流歌/2015|nocate=1|state=uncollapsed|child|noabove}}
+|list8 = {{巡音流歌/2016|nocate=1|state=uncollapsed|child|noabove}}
+|list9 = {{巡音流歌/2017|nocate=1|state=uncollapsed|child|noabove}}
+|list10= {{巡音流歌/2018|nocate=1|state=uncollapsed|child|noabove}}
+|list11= {{巡音流歌/2019|nocate=1|state=uncollapsed|child|noabove}}
+|list12= {{巡音流歌/2020|nocate=1|state=uncollapsed|child|noabove}}
+|list13= {{巡音流歌/2021|nocate=1|state=uncollapsed|child|noabove}}
+|list14= {{巡音流歌/2022|nocate=1|state=uncollapsed|child|noabove}}
+|list15= {{巡音流歌/2023|nocate=1|state=uncollapsed|child|noabove}}
+|list16= {{巡音流歌/2024|nocate=1|state=uncollapsed|child|noabove}}
+|list17= {{巡音流歌/2025|nocate=1|state=uncollapsed|child|noabove}}
+|list18= {{巡音流歌/2026|nocate=1|state=uncollapsed|child|noabove}}
+}}<noinclude>{{Documentation}}[[Category:巡音流歌模板]]</noinclude>

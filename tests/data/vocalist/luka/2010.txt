@@ -1,0 +1,152 @@
+{{Navbox
+|name = 巡音流歌/2010
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2010年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID神话曲|神话曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--05-18-->[[World's End Dancehall|ワールズエンド・ダンスホール]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--11-04-->[[Blackjack|Blackjack]]{{W}}<!--
+                           11-22-->[[快乐合成器|ハッピーシンセサイザ]]}}
+}}
+    |group3 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-01 05:32-->[[御兄誘拐]]*{{W}}<!--
+						   01-01 21:58-->[[奇迹的荡漾|ミラクルたゆん]]{{W}}<!--
+                           01-08-->[[恋君|君恋し]]{{W}}<!--
+						   01-09-->[[星空与雪的舞会|星空と雪の舞踏会]]{{W}}<!--
+						   01-11-->magnet (Luka × Gakupo cover ver.)*{{W}}<!--
+						   01-14-->[[Discommunication|ディスコミュニケーション]]{{W}}<!--
+						   01-20-->[[MEGANE]]{{W}}<!--
+						   01-21-->[[Aquarium|アクアリウム]]{{W}}<!--
+						   01-29-->[[合键枪手与合键忍者|合鍵ガンマンと合鍵忍者]]{{W}}<!--
+						   01-30 05:01-->[[Child's Garden|Child's Garden]]{{W}}<!--
+						   01-30 23:40-->1925*{{W}}<!--
+						   02-01--><del>[[DYE]]</del>{{W}}<!--
+						   02-11 07:48-->[[太阳与月亮的轮舞曲|太陽と月のロンド]]{{W}}<!--
+						   02-11 10:34-->DISCOTHEQUE*{{W}}<!--
+						   02-15-->[[天雪乱舞|天雪ノ乱舞]]{{W}}<!--
+						   02-21-->[[小刀|ナイフ]]{{W}}<!--
+						   02-25-->[[Corruption Garden]]{{W}}<!--
+						   02-26-->[[我爱的Geisha Girl|私が愛したゲイシャガール]]{{W}}<!--
+						   03-03 07:20-->[[Dust|ダスト]]{{W}}<!--
+						   03-03 20:09-->[[泡沫永焰鸟|ウタカタ永焔鳥]]{{W}}<!--
+						   03-04--><del>[[free]]</del>{{W}}<!--
+						   04-01-->[[骗人的旋转木马|嘘つきのメリーゴーランド]]{{W}}<!--
+						   04-14-->[[KISS MY HEART]]{{W}}<!--
+						   04-19-->[[糖果与锁链|飴と鎖]]{{W}}<!--
+						   04-21-->[[未来紀元歴元年]]{{W}}<!--
+						   04-26-->[[1000001colors]]{{W}}<!--
+						   05-03-->[[沙上的食梦少女|沙上の夢喰い少女]]{{W}}<!--
+						   05-12-->[[Flightless Bird]]{{W}}<!--
+						   05-17-->[[Ladies First]]{{W}}<!--
+						   05-18 00:59-->[[藏起来的鬼|かくれおに]]{{W}}<!--
+						   05-18 23:41-->[[Genesis|Genesis]]{{W}}<!--
+						   05-22-->[[七彩午后|虹色アフタヌーン]]{{W}}<!--
+						   06-10-->[[去屎吧Wedding Bell|くたばれウェディングベル]]{{W}}<!--
+						   06-15-->[[Cheap Time Disco|チープタイムディスコ]]{{W}}<!--
+						   06-16-->[[Dancer in the Dark(fatmanP)|ダンサーインザダーク]]{{W}}<!--
+						   06-19-->[[One Call·Love Call|ワンコール・ラブコール]]{{W}}<!--
+						   06-21-->[[Heart Beats]]{{W}}<!--
+						   07-09-->[[charActer]]{{W}}<!--
+						   07-13-->[[Brella]]{{W}}<!--
+						   07-18-->ニコニコ替え唄メドレー ４本目*{{W}}<!--
+						   07-23-->[[249.51]]{{W}}<!--
+						   07-26-->[[Twinkle×Twinkle|トゥインクル×トゥインクル]]{{W}}<!--
+						   07-27-->[[7days|７days]]{{W}}<!--
+						   08-02-->[[Perfect Crime]]{{W}}<!--
+						   08-10-->[[Mad Lovers]]{{W}}<!--
+						   08-16-->[[DYE|DYE (Re:flection+ Remix)]]*{{W}}<!--
+						   08-25-->[[Circus Monster|サーカス・モンスター]]{{W}}<!--
+						   08-31-->[[fanfan]]{{W}}<!--
+						   09-02-->[[为烂女人献上蓝调|あばずれにブルースを]]{{W}}<!--
+						   09-08-->[[你的错|キ三ノセイ]]{{W}}<!--
+						   09-10-->[[讨厌讨厌星人|イヤイヤ星人【DIVA応募曲】]]{{W}}<!--
+						   09-14--><del>[[ARPK]]</del>{{W}}<!--
+						   09-15-->[[_theBlue]]{{W}}<!--
+						   09-22-->[[Last Song|ラストソング]]{{W}}<!--
+						   09-29-->[[cry]]{{W}}<!--
+						   10-15-->[[Master of Puppets|マスターオブパペッツ]]{{W}}<!--
+						   11-05-->[[Rainy(OneRoom)|rainy]]{{W}}<!--
+						   11-22-->[[One Step Layered|ワンステップ・レイヤード]]{{W}}<!--
+						   11-26-->[[fake or fate?]]{{W}}<!--
+						   11-27-->[[Distorted Princess]]{{W}}<!--
+						   12-01-->[[Thunder Girl]]{{W}}<!--
+						   12-02-->[[Jest of Six]]{{W}}<!--
+						   12-05-->[[樱桃狩猎|チェリーハント]]{{W}}<!--
+						   12-06-->[[One Night Disco]]{{W}}<!--
+						   12-20-->[[Black Gold(otetsu)|ブラックゴールド]]{{W}}<!--
+						   12-21-->[[6th.]]{{W}}<!--
+						   12-27 04:48-->[[红鞋游行|赤い靴のパレード]]{{W}}<!--
+						   12-27 17:00--><del>Melt*</del>{{W}}<!--
+						   12-28-->[[DYE2]]}}
+}}
+    |group4 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list4 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-18-->[[Memory by stay|メモリーバイステイ]]{{W}}<!--
+                           01-23-->[[到达不了的爱|愛に届かない]]{{W}}<!--
+						   01-24-->[[六花之琴|六花の琴]]{{W}}<!--
+						   02-07-->[[流线棱镜|流線プリズム]]{{W}}<!--
+						   02-20-->[[爱哭鬼的初恋|なきむしのはつこい]]{{W}}<!--
+						   02-27-->[[Rainy(无力P)|Rainy]]{{W}}<!--
+						   03-08-->[[我的故事|私の物語]]{{W}}<!--
+						   03-14-->[[Mirror Ball Girl|ミラーボールガール]]{{W}}<!--
+						   03-17-->[[Scarlet Hero]]{{W}}<!--
+						   03-24-->[[祈愿的星流|祈りの星流]]{{W}}<!--
+						   03-27-->[[花之雪|花雪]]{{W}}<!--
+						   03-29-->[[Yakusoku]]{{W}}<!--
+						   03-31-->[[Flowery Song]]{{W}}<!--
+						   04-04-->[[遥想樱|思い桜]]{{W}}<!--
+						   04-19-->[[Sacrifice|サクリファイス]]{{W}}<!--
+						   04-22-->[[Anima|アニマ]]{{W}}<!--
+						   05-03 06:10-->[[夏模様]]{{W}}<!--
+						   05-03 20:00-->[[Gypsy]]{{W}}<!--
+						   05-03 21:23-->[[Genia and Meme|ジニアとミーム]]{{W}}<!--
+						   05-07-->[[a balance]]{{W}}<!--
+						   05-08--><del>[[Freesia|フリージア]]</del>{{W}}<!--
+						   05-11-->[[壳|Shell]]{{W}}<!--
+						   05-23-->[[Kitty(Terapicos)|ケティ]]{{W}}<!--
+						   05-25-->[[made in 单程列车|made in 片道列車]]{{W}}<!--
+						   06-01-->[[Under The Ground]]{{W}}<!--
+						   06-08-->[[結遠桜抄]]{{W}}<!--
+						   06-21-->[[made in 单程列车|made in 片道列車【セルフアレンジ】]]{{W}}<!--
+						   06-24-->[[Unknown|///unknown///]]{{W}}<!--
+						   07-02-->[[Re・main]]{{W}}<!--
+						   07-17-->[[讨厌讨厌星人|イヤイヤ星人]]{{W}}<!--
+						   07-18-->[[SOS]]{{W}}<!--
+						   08-03-->[[运动模糊|モーションブラー]]{{W}}<!--
+						   08-26-->[[Brown|ブラウン]]{{W}}<!--
+						   08-31-->[[Circus Monster|サーカス・モンスター-Ｊver-]]{{W}}<!--
+						   09-08-->[[月下美人]]{{W}}<!--
+						   09-13-->[[Crescent Mark|Crescent Mark -remix 2010-]]{{W}}<!--
+						   09-29--><del>[[Umbrella(otetsu)|umbrella]]</del>{{W}}<!--
+						   10-19-->[[Kiss & Smile|Kiss＆Smile]]{{W}}<!--
+						   10-22-->[[stoy.]]{{W}}<!--
+						   11-02--><del>[[月兔神社|月兎の社]]</del>{{W}}<!--
+						   11-21-->[[大和抚子|大和撫子 【アレンジ】]]*{{W}}<!--
+						   12-25-->[[屍]]{{W}}<!--
+						   12-27-->[[Lens|レンズ]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

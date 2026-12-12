@@ -1,0 +1,47 @@
+{{Navbox
+|name = 巡音流歌/2018
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2018年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--06-13-->[[起航|抜錨]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-19-->[[无言之言|コトバナキコトバ]]{{W}}<!--
+                           02-23-->[[Pain Eraser|ペインイレイサー]]{{W}}<!--
+						   04-16-->[[World Wide Festival|ワールドワイドフェスティバル]]{{W}}<!--
+						   04-18-->[[猫眼妆|キャットアイメイク]]{{W}}<!--
+						   09-15-->[[唯一、爱之诗|唯一、愛の詠]]{{W}}<!--
+						   10-05-->[[Misery(Yuyoyuppe)|Misery]]{{W}}<!--
+						   10-06-->[[所以说了对吧？|だから言ったでしょ？]]{{W}}<!--
+						   11-19-->[[最重要的事|たいせつなこと]]{{W}}<!--
+						   12-08-->[[苦乐参半|ビタースウィート]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-28-->[[泡沫金魚 - lust for partiality -]]{{W}}<!--
+                           09-10-->[[在婉曲中沉沦|婉曲に沈む]]{{W}}<!--
+						   10-27-->[[Leia|Leia - Remind]]{{W}}<!--
+						   11-03-->[[Canvas]]{{W}}<!--
+						   11-10-->[[Reon|Reon - Remind]]{{W}}<!--
+						   11-16-->[[Gerbera]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

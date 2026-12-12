@@ -1,0 +1,58 @@
+{{Navbox
+|name = 巡音流歌/2022
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2022年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--04-22-->[[Look at Me(cute!)]]{{W}}<!--
+		                   04-23-->[[Awakening]]{{W}}<!--
+						   04-28-->[[定制之物|オーダーメイド]]{{W}}<!--
+						   07-29-->[[人生]]{{W}}<!--
+						   09-10-->[[向阳处的刹那|陽だまりのセツナ]]{{W}}<!--
+						   10-07-->[[创造力综合症|創作性シンドローム]]{{W}}<!--
+						   10-20-->[[DREAM PLACE]]{{W}}<!--
+						   11-30-->[[假想市民|仮想市民(2022 ver.)]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-20-->[[蔚蓝画具|青色絵具]]{{W}}<!--
+		                   01-28 19:00-->[[在巡回的日子里|巡る日々の中に]]{{W}}<!--
+						   01-28 19:00-->[[怪人]]{{W}}<!--
+						   03-24-->[[jewel|JEWEL [Remake]]]{{W}}<!--
+						   03-26-->[[Love Me If You Can|Love Me If You Can [Remake]]]{{W}}<!--
+						   03-27-->[[四面楚歌|四面楚歌 [Remake]]]{{W}}<!--
+						   03-30-->[[FLASH BACK|Flash Back [Remake]]]{{W}}<!--
+						   04-22-->[[马基雅维利主义|マキアベリズム]]{{W}}<!--
+						   04-23-->[[Isolation(无力P)|Isolation]]{{W}}<!--
+						   06-10-->[[Nemesis]]{{W}}<!--
+						   06-14-->[[蒙眼灰姑娘|メカクシンデレラ]]{{W}}<!--
+						   07-05-->[[Misery(okameP)|Misery]]{{W}}<!--
+						   07-28-->[[腹泻究竟是能止住还是止不住!?|下痢が止まるのか止まらないのかどっちなんだい!?]]{{W}}<!--
+						   08-11-->[[黄泉sours a la mode|幽世サワーズアラモード]]{{W}}<!--
+						   10-07 19:00-->[[女孩之夜派对|Girls Night Party]]{{W}}<!--
+						   10-08 00:00-->[[喜欢喜欢最喜欢爱心啾啾|好きスキ大好きらぶちゅっちゅ]]{{W}}<!--
+						   10-08 00:00-->[[Love Music|Love Music]]{{W}}<!--
+						   10-30-->[[Magic(Mellowcle)|Magic]]{{W}}<!--
+						   11-12-->[[予我你的长夜|君の夜をくれ]]{{W}}<!--
+						   11-13-->[[仮想市民]]{{W}}<!--
+						   12-17 20:00-->[[老人街]]{{W}}<!--
+						   12-17 22:38-->[[向阳处的刹那|陽だまりのセツナ (Acoustic ver.)]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

@@ -1,0 +1,56 @@
+{{Navbox
+|name = 巡音流歌/2014
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2014年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--04-11-->[[Blessing]]{{W}}<!--
+                           04-15-->[[Party Party|Party×Party]]{{W}}<!--
+						   06-13-->[[疑心暗鬼]]{{W}}<!--
+						   07-18-->[[drop pop candy]]{{W}}<!--
+						   09-11-->[[EveR LastinG NighT|EveR ∞ LastinG ∞ NighT]]{{W}}<!--
+						   12-09-->[[一骑当千|一騎当千]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-01-->[[萝莉控是不允许的哟|ろりこんはだめだよ～]]*{{W}}<!--
+                           02-02-->[[FLASH BACK]]{{W}}<!--
+						   02-10-->[[Music Wizard of OZ]]{{W}}<!--
+						   03-16-->[[唯心論]]{{W}}<!--
+						   04-17-->[[只要有你|キミがいる]]{{W}}<!--
+						   06-21-->[[哇来了来了！|キマシタワー！]]{{W}}<!--
+						   06-24-->[[Beside Me|そばにいて]]{{W}}<!--
+						   07-21-->[[红心皇后|クイーンオブハート]]{{W}}<!--
+						   08-05-->[[公主大人的游戏|お姫さまゲーム]]{{W}}<!--
+						   09-06-->[[将这幸福|このしあわせを]]{{W}}<!--
+						   10-31-->[[万圣节奇妙化妆舞会|ストレンジマスカレエドハロウィン]]{{W}}<!--
+						   12-05-->[[Connecting]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-22-->[[水面之樱，梦如反梦|水面の桜、夢は逆夢]]{{W}}<!--
+                           02-28-->[[Dreamin Chuchu|どりーみんチュチュ]]{{W}}<!--
+						   03-06-->[[与你牵手走上漫漫长路|手をつないで長い道を]]{{W}}<!--
+						   04-04-->[[Honeydew]]{{W}}<!--
+						   04-09-->[[VOCALO HOLIC|ぼかろほりっく]]{{W}}<!--
+						   04-18-->[[淡红|うすべに]]{{W}}<!--
+						   07-11-->[[往遥远的彼方去|遥か彼方へ]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

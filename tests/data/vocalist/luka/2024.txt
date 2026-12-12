@@ -1,0 +1,46 @@
+{{Navbox
+|name = 巡音流歌/2024
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2024年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-08-->[[抱歉！等会儿再整哈！|すまん！後でやる！]]{{W}}<!--
+		                   01-30-->[[Silver Collector|シルバーコレクター]]{{W}}<!--
+						   01-31-->[[Voices]]{{W}}<!--
+						   02-23-->[[那你某人|ナ2モノ]]{{W}}<!--
+						   05-05-->[[Help me, ERINNNNNN!!|Help me, ERINNNNNN!![ゲームサイズ ver.]]]*{{W}}<!--
+						   08-31-->砂の惑星 (Remix)*}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-01-->[[25时的热情|25時の情熱]]{{W}}<!--
+		                   02-03-->[[春日影]]*{{W}}<!--
+						   02-09-->[[照亮世界的四和音|世界を照らすテトラッド]]{{W}}<!--
+						   02-22-->[[∄ Radiance ∄]]{{W}}<!--
+						   03-02-->[[Vanity]]{{W}}<!--
+						   06-22-->[[维纳斯|ヴィーナス]]{{W}}<!--
+						   07-28-->[[红心皇后|アンチ・クイーンオブハート]]{{W}}<!--
+						   09-30-->[[送魂火之萤|送り火の蛍 (2024)]]{{W}}<!--
+						   10-08-->[[怪盗哈奇先生|怪盗ハッチさん]]{{W}}<!--
+						   10-11-->[[利己主一|ヱゴヰステック]]{{W}}<!--
+						   10-19-->[[If(无力P)|If (2024 Remaster)]]{{W}}<!--
+						   11-11-->[[Petrichor(EasyPop)|ペトリコール]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

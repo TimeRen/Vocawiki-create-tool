@@ -1,0 +1,56 @@
+{{Navbox
+|name = 巡音流歌/2023
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2023年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-08-->[[Octbounce!|おくとばうんすっ！]]{{W}}<!--
+						   03-18 19:00-->[[反叛的英雄|反逆的ヒーロー]]{{W}}<!--
+                           03-19 00:00-->[[Makeup]]{{W}}<!--
+						   03-19 00:00-->[[Smile to Smile]]{{W}}<!--
+						   03-19 00:07-->[[暗锅!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!|ヤミナベ!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!]]*{{W}}<!--
+						   03-19 21:30-->[[Mr. Showtime|Mr.Showtime]]{{W}}<!--
+						   04-02-->[[Be The MUSIC!]]{{W}}<!--
+						   04-09-->[[Burning Burning Burning]]{{W}}<!--
+						   04-13-->ザムザ*{{W}}<!--
+						   08-04-->[[黄色哥|ヰヱロウ]]{{W}}<!--
+						   08-05-->1000年生きてる*{{W}}<!--
+						   10-05-->[[I'm Mine|アイムマイン]]{{W}}<!--
+						   11-02-->[[一起在电脑学级会相见吧|電脳学級会で会いましょう]]{{W}}<!--
+						   12-08 00:00-->[[脳柄伽藍堂]]{{W}}<!--
+						   12-08 18:39-->[[与你一同翱翔天际|きみとそらをとぶ]]{{W}}<!--
+						   12-15-->[[CR咏ZY|CR詠ZY]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--03-08-->[[Shifter]]{{W}}<!--
+		                   03-18-->[[Grumble|グランブル]]{{W}}<!--
+						   03-19-->[[没有“ai”的绘画，将艺术史完结了|アイ無き絵画、芸術史を殺せ]]{{W}}<!--
+						   05-26-->[[Aspirin|Aspirin (2023 Remaster)]]{{W}}<!--
+						   07-29-->[[Cool Me Down]]{{W}}<!--
+						   08-05 00:00）-->[[Azalea|アザレア]]{{W}}<!--
+						   08-05 00:00）-->[[Witch]]{{W}}<!--
+						   08-24-->[[天才(奏音69)|天才]]{{W}}<!--
+						   08-29-->[[KIRAPIPI KIRAPIKA|キラピピ★キラピカ]]{{W}}<!--
+						   09-22-->[[Un-Lock]]{{W}}<!--
+						   12-15-->[[El Tango Egoista|エル・タンゴ・エゴイスタ クインテットバージョン]]{{W}}<!--
+						   12-21-->[[Lost Days|ロストデイズ]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

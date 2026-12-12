@@ -1,0 +1,41 @@
+{{Navbox
+|name = 巡音流歌/2021
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2021年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--04-21-->[[「1」|「１」]]{{W}}<!--
+		                   04-24-->ルカルカ★ナイトフィーバー 2015*{{W}}<!--
+						   08-19-->[[敬启、我的神明大人。|拝啓、私の神様。]]{{W}}<!--
+						   10-14-->[[暧昧逃避行|アイマイ逃避行]]{{W}}<!--
+						   12-11-->[[Mr.Schadenfreude|Mr.シャーデンフロイデ]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-30-->[[探究夜樱|夜桜リサーチ]]{{W}}<!--
+		                   04-24-->[[真不像话啊|みっともないな]]{{W}}<!--
+						   05-17-->[[和残滓一起|残滓と共に]]{{W}}<!--
+						   06-23-->[[曾是那样的夜晚|そんな夜でした]]{{W}}<!--
+						   08-14-->[[夏天!泳池!冰淇淋!西瓜!真好!!|夏!プール!アイス!スイカ!いいネ!!]]{{W}}<!--
+						   10-14-->[[洗完澡后想喝咖啡牛奶|風呂上がりにコーヒー牛乳飲みたい]]{{W}}<!--
+						   11-18-->[[Urban Night|Urban Night]]{{W}}<!--
+						   11-27-->[[觊觎着奶奶的遗产|バァチャンの遺産目当て]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

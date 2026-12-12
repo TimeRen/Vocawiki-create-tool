@@ -1,0 +1,51 @@
+{{Navbox
+|name = 巡音流歌/2016
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2016年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--07-20-->[[祝福的救世主与爱之塔|祝福のメシアとアイの塔]]{{W}}<!--
+                           08-14-->[[那些VOCALOID们只是在叫喊着|ボーカロイドたちがただ叫ぶだけ]]{{W}}<!--
+						   09-17-->[[LaLaL危]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-09-->[[伊吕波人生帐|いろはに人生帳]]{{W}}<!--
+                           01-26-->[[D|D]]{{W}}<!--
+						   01-30-->[[Sister=Sect Rouge|クラブ=マジェスティ]]{{W}}<!--
+						   02-12-->[[Shouter|Shoutër]]{{W}}<!--
+						   02-27-->全力バタンキュー*{{W}}<!--
+						   04-16-->[[RED STAR]]{{W}}<!--
+						   05-04-->[[“Ma”生存 - 活下来的是谁？|「Ma」サバイバル - 生き残るのは誰だ？]]{{W}}<!--
+						   05-20-->[[Beautiful Nightmare]]{{W}}<!--
+						   05-29-->[[Beast in the Beauty|ビーストインザビューティ]]{{W}}<!--
+						   06-26-->[[Cyber Thunder Cider|サイバーサンダーサイダー（endurance style）]]{{W}}<!--
+						   07-18-->[[魔法少女☆铃酱Now!SSs|マジカル☆リンちゃんなう！SSs]]{{W}}<!--
+						   08-10-->[[Black Out(梅tora)|Black Out]]{{W}}<!--
+						   09-17-->[[黎明的诞生|よあけのうぶごえ]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--03-13-->[[残存的心|心に残して]]{{W}}<!--
+                           04-24-->[[Hold hands with you]]{{W}}<!--
+						   06-23-->[[Deja Vu]]{{W}}<!--
+						   09-26-->[[Courtship]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

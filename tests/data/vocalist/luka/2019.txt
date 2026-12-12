@@ -1,0 +1,48 @@
+{{Navbox
+|name = 巡音流歌/2019
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2019年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-11-->[[Ender Embalming]]{{W}}<!--
+                           01-30-->[[Never Die]]{{W}}<!--
+						   02-02-->[[Wanderlast|ワンダーラスト (2019: A Self Odyssey)]]{{W}}<!--
+						   02-11-->[[着火er]]{{W}}<!--
+						   04-03-->[[Alice in N.Y.]]{{W}}<!--
+						   05-31-->[[Highway Lover]]{{W}}<!--
+						   06-14-->[[Jump for Joy]]{{W}}<!--
+						   06-18-->[[偶像崇拜(saiB)|偶像崇拝]]{{W}}<!--
+						   08-26-->[[SURVIVE]]{{W}}<!--
+						   09-16-->紅蓮華*}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--02-05-->[[不会改变|かわらんね]]{{W}}<!--
+　　　　　　　　　　　　　　03-19-->[[断罪的复仇|断罪のヴェンディッタ]]{{W}}<!--
+			  　　　　　　　04-24-->[[女孩的友谊|ガールズフレンドシップ]]{{W}}<!--
+			  　　　　　　　07-09-->[[Rose Strike|ローズストライク]]{{W}}<!--
+			  　　　　　　　07-29-->[[ANTI THE HOLiC|ANTI THE∞HOLiC]]{{W}}<!--
+			  　　　　　　　09-30-->[[别离之歌|別れの歌]]{{W}}<!--
+			  　　　　　　　10-06-->[[Tria|トライア]]{{W}}<!--
+			  　　　　　　　10-23-->[[Someday'z Coming]]{{W}}<!--
+			  　　　　　　　11-11-->[[Umbrella(otetsu)|umbrella]]{{W}}<!--
+			  　　　　　　　12-30-->[[早安元年|おはよう元年]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

@@ -1,0 +1,44 @@
+{{Navbox
+|name = 巡音流歌/2020
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2020年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--09-09-->[[偶像新锐队|アイドル新鋭隊]]{{W}}<!--
+		                   10-11-->まぼろしウインク*{{W}}<!--
+						   10-26-->LOL -Lots of laugh-*{{W}}<!--
+						   11-13-->[[拼命|しにものぐるい]]{{W}}<!--
+						   12-20-->[[虹色物语|ニジイロストーリーズ]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-28-->[[kissing fish]]{{W}}<!--
+                           01-30 00:00-->[[Master Ninja Made in Japan]]{{W}}<!--
+						   01-30 20:00-->[[咏唱存在|唱慟イグジスタンス]]{{W}}<!--
+						   03-03-->[[所以说了对吧？|だから言ったでしょ？-KIRARA 1st Anniversary mix-]]{{W}}<!--
+						   05-04-->[[Bottom out]]{{W}}<!--
+						   05-14-->[[dull]]{{W}}<!--
+						   09-01-->[[向那座桥发誓|あの橋に誓って]]{{W}}<!--
+						   10-15-->[[Hi-Fi Raver|ハイファイレイヴァー (Self RemiXes 2 ver.)]]{{W}}<!--
+						   11-09-->[[DreamenD]]{{W}}<!--
+						   12-11 20:30-->[[Vivid(郁P)|vivid]]{{W}}<!--
+						   12-11 21:00-->[[Club=Majesty|クラブ＝マジェスティ]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

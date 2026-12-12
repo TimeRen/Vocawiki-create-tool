@@ -1,0 +1,86 @@
+{{Navbox
+|name = 巡音流歌/2012
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2012年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-15-->[[Bad End Night|Bad ∞ End ∞ Night]]{{W}}<!--
+                           01-16-->[[Hi-Fi Raver|ハイファイレイヴァー]]{{W}}<!--
+						   02-24-->[[拂晓抵达|アカツキアライヴァル]]{{W}}<!--
+						   03-03-->[[一心不乱]]{{W}}<!--
+						   05-17-->[[magician's operation]]{{W}}<!--
+						   06-09-->[[愛Dee]]{{W}}<!--
+						   07-18-->[[Crazy nighT|Crazy ∞ nighT]]{{W}}<!--
+						   10-29-->[[威风堂堂|威風堂々]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-09-->[[陷入预定的协调|予定調和に沈む]]{{W}}<!--
+                           01-10-->[[Pelagic fish]]{{W}}<!--
+						   01-27-->[[星追Frontier|星追フロンティア]]{{W}}<!--
+						   02-17-->[[梦之形|ゆめのかたち]]{{W}}<!--
+						   03-06-->[[Sweet Sweet Cendrillon Drug|Sweet Sweet Cendrillon Drug【uz×無力P】]]*{{W}}<!--
+						   03-19 06:43-->Tell Your World*{{W}}<!--
+						   03-19 20:01-->[[快乐与葬礼，无法被满足的晚餐|快楽と葬儀、満たされないディナー]]{{W}}<!--
+						   03-24 00:16-->[[Bad Apple!! feat. nomico/腰つきP|Bad Apple!!]]*{{W}}<!--
+						   03-24 23:03--><del>Tell Your World</del>*{{W}}<!--
+						   03-27-->TOO SHY SHY BOY!*{{W}}<!--
+						   04-13-->[[Loops and Loops]]{{W}}<!--
+						   04-30-->[[solitude]]{{W}}<!--
+						   05-22-->[[Sweet Time|スウィートタイム]]{{W}}<!--
+						   06-04-->[[Reon]]{{W}}<!--
+						   06-12 19:01-->[[活动小丑#二次创作|からくりピエロ【アレンジカバー】]]*{{W}}<!--
+						   06-12 19:01-->[[你的声音|君の音が]]{{W}}<!--
+						   06-16-->[[Risky Dice|リスキーダイス]]{{W}}<!--
+						   06-20-->[[Leia#二次创作|Leia -八王子P Remix-]]*{{W}}<!--
+						   06-25-->[[明天，如果我死掉的话|明日、僕が死んだら]]{{W}}<!--
+						   07-06-->[[Girls]]{{W}}<!--
+						   07-17-->[[杂耍人生|見世物ライフ]]{{W}}<!--
+						   07-20-->[[Birthday Song for Miku|Birthday Song for ミク]]{{W}}<!--
+						   07-27-->[[Answer(Dixie Flatline)|アンサー]]{{W}}<!--
+						   08-15-->[[狂喜乱舞]]{{W}}<!--
+						   09-23-->[[浸透圧]]{{W}}<!--
+						   09-24-->[[东京电脑侦探团|東京電脳探偵団]]{{W}}<!--
+						   09-25-->[[Story of Hope]]{{W}}<!--
+						   09-26-->[[MUGIC]]{{W}}<!--
+						   10-24-->[[抖S|どえす]]{{W}}<!--
+						   10-31-->[[万圣节魔法剧场|ダァカァハロウィンヤムヤミギリア]]{{W}}<!--
+						   11-07-->[[Immoral Actresses|インモラルアクトレス]]{{W}}<!--
+						   12-13-->[[Reboot]]{{W}}<!--
+						   12-22-->[[Stop Me]]{{W}}<!--
+						   12-27-->[[连君Now！|レンきゅんなう！]]{{W}}<!--
+						   12-28-->[[Hello Laughter|ハローラフター]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--03-10-->[[今天我也活着。|今日もボクは生きるのです。]]{{W}}<!--
+						   04-28-->[[笼#歌曲|籠]]{{W}}<!--
+                           04-28 19:00-->[[天雪乱舞|天雪ノ乱舞［弐］]]{{W}}<!--
+						   06-10-->[[送魂火之萤|送り火の蛍]]{{W}}<!--
+						   06-30-->[[hypnoSpirA]]{{W}}<!--
+						   07-25-->[[娘娘腔/マチゲリータP|女々しくて]]*{{W}}<!--
+						   08-01-->[[9ravity]]{{W}}<!--
+						   08-07-->[[大江户之花|大江戸フラワー]]{{W}}<!--
+						   08-08-->[[hypnoSpirA]]{{W}}<!--
+						   10-30-->[[GravitoN]]{{W}}<!--
+						   11-12-->[[Under The Mirrorball, Front Of The Monitor|アンダーザミラーボール フロントオブザモニター]]{{W}}<!--
+						   12-08-->[[Yakusoku|Yakusoku【EndlessroLL収録アルバムリマスター＆PV】]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

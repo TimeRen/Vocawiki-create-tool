@@ -1,0 +1,189 @@
+{{Navbox
+|name = 巡音流歌/2009
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2009年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-30 12:43-->[[星屑下的理想乡|星屑ユートピア]]{{W}}<!--
+                           01-30 18:00-->[[巡姫舞踊曲]]{{W}}<!--
+						   01-30 21:15-->[[RIP=RELEASE]]{{W}}<!--
+						   02-02-->[[Wanderlast|ワンダーラスト]]{{W}}<!--
+						   02-04-->たこルカぽっぴっぽー*{{W}}<!--
+						   02-05-->[[Double Lariat|ダブルラリアット]]{{W}}<!--
+						   02-08-->[[Ggrks-给我去谷歌-|Ggrks-ググれカス-]]{{W}}<!--
+						   02-12-->[[LUKALUKA NIGHT FEVER|ルカルカ★ナイトフィーバー]]{{W}}<!--
+						   02-17-->[[个这个|トエト]]{{W}}<!--
+						   03-24-->[[from Y to Y]]{{W}}<!--
+						   05-01-->[[magnet]]{{W}}<!--
+						   05-26-->[[紅一葉]]{{W}}<!--
+						   07-04-->[[Just Be Friends]]{{W}}<!--
+						   07-07-->[[七色的黑塔利亚动画|七色のヘタリア動画 を歌わせてみた]]*{{W}}<!--
+						   07-29-->[[ANTI THE HOLiC|ANTI THE∞HOLiC]]{{W}}<!--
+						   08-21-->[[ACUTE]]{{W}}<!--
+						   09-14-->[[No Logic]]{{W}}<!--
+						   12-08-->[[圆尾坂的裁缝店|円尾坂の仕立屋]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-19--><del>Amazing Grace*</del>{{W}}<!--
+                           01-30 17:59-->[[Hello, World|ハローワールド]]{{W}}<!--
+						   01-30 18:58-->[[Looking for]]{{W}}<!--
+						   01-30 19:47-->[[transient future|transient future]]{{W}}<!--
+						   01-30 21:53-->[[Re:present]]{{W}}<!--
+						   01-31 01:55-->[[Around the World]]{{W}}<!--
+						   01-31 03:00-->[[蔬菜汁|ぽっぴっぽー【大型店】]]{{W}}<!--
+						   01-31 04:53-->[[革命(SignalP)|革命]]{{W}}<!--
+						   01-31 07:29-->lost my music*{{W}}<!--
+						   01-31 09:51-->[[多娜多娜|巡音ルカのドナドナ]]{{W}}<!--
+						   01-31 23:30-->[[章鱼Luka波尔卡|たこルカポルカ]]{{W}}<!--
+						   02-01 00:06-->[[幽灵人偶|幽霊人形]]{{W}}<!--
+						   02-01 04:59-->[[drop of regret]]{{W}}<!--
+						   02-01 23:30-->[[regeneration]]{{W}}<!--
+						   02-02 01:29-->[[Bye-Bye Lover]]{{W}}<!--
+						   02-02 21:47-->[[Japanese Ninja No.1]]{{W}}<!--
+						   02-02 23:42-->[[想吃金枪鱼|まぐろたべたい]]{{W}}<!--
+						   02-04 03:21-->[[红百合 -Lilium-|紅い百合 -Lilium-]]{{W}}<!--
+						   02-04 20:38-->月の浜辺*{{W}}<!--
+						   02-05 00:08-->[[赞颂吧!海产品|讃えよ！海産物(主にタコを)]]{{W}}<!--
+						   02-05 03:12-->[[Symmetric target]]{{W}}<!--
+						   02-06-->たっこらせっくす【たこルカバー】*{{W}}<!--
+						   02-07-->[[甜蜜的陷阱|甘い罠]]{{W}}<!--
+						   02-08-->旧支配者のキャロル*{{W}}<!--
+						   02-09-->[[肮脏的忍者No.1|汚い忍者No.1]]{{W}}<!--
+						   02-10-->[[Wash My Blood|Wash My Blood -Full ver.-]]{{W}}<!--
+						   02-14-->Scarborough Fair*{{W}}<!--
+						   02-17 00:19-->[[温泉Zabun|温泉ざぶん]]{{W}}<!--
+						   02-17 11:13-->[[章鱼LUKA 鲔鱼FEVER|たこルカ★マグロフィーバー]]{{W}}<!--
+						   02-19-->[[最后的女王|最後の女王]]{{W}}<!--
+						   02-23-->[[Dark to Light]]{{W}}<!--
+						   02-26-->[[graduation]]{{W}}<!--
+						   02-27-->[[filozofio]]{{W}}<!--
+						   03-02-->[[警报!颤抖的指令☆觉醒版|警報！ぷるるん指令☆覚醒版]]{{W}}<!--
+						   03-12-->[[七彩棱镜之门|プリズムドア]]{{W}}<!--
+						   03-14-->Angels song*{{W}}<!--
+                           03-16 05:00-->[[Flamberge]]{{W}}<!--
+						   03-16 12:05-->ワンダーラスト Piano REMIX*{{W}}<!--
+						   03-22-->[[无论如何也想试着说的话语|何となく言ってみたい言葉]]{{W}}<!--
+						   03-23-->[[One Room Disco|ワンルーム・ディスコ]]*{{W}}<!--
+						   03-27-->[[春恋歌|ハルコイウタ]]{{W}}<!--
+						   03-30-->[[时间八音盒|時のオルゴール]]{{W}}<!--
+						   04-01-->Angels song 【されどジングル】*{{W}}<!--
+						   04-06-->[[if(喜兵卫)|if]]{{W}}<!--
+						   04-21-->[[人狼狂詩曲]]]{{W}}<!--
+						   04-23-->[[Palette]]{{W}}<!--
+						   05-03 11:19-->[[人魚姫]]{{W}}<!--
+						   05-03 22:15-->[[Fluticasone|フルチカゾン]]{{W}}<!--
+						   05-07-->[[迷的控制论|迷的サイバネティックス]]{{W}}<!--
+						   05-08-->[[RED(上升P)|RED]]{{W}}<!--
+						   05-09-->[[若被温柔包围/哀愁P|やさしさに包まれたなら]]*{{W}}<!--
+						   05-15-->[[Dependence Intension]]{{W}}<!--
+						   05-22-->[[You and beautiful world]]{{W}}<!--
+						   05-23-->[[MY BABY BLUE]]{{W}}<!--
+						   05-29 19:25-->ワールドイズマイン【頑張ったよ】*{{W}}<!--
+						   05-29 23:48-->[[one more kiss]]{{W}}<!--
+                           06-01-->[[Crystalline(SeikoP)|Crystalline]]{{W}}<!--
+                           06-08 04:50-->[[Tower|タワー]]{{W}}<!--
+                           06-08 06:39-->悪食娘コンチータ*{{W}}<!--
+						   06-11-->[[恋愛疾患]]{{W}}<!--
+                           06-15-->[[讨厌番茄之歌|トマトきらいのうた]]{{W}}<!--
+                           06-18-->[[Scarlet MooN|Scarlet M∞N]]{{W}}<!--
+                           06-22-->[[芽生]]{{W}}<!--
+						   07-04-->磁力ビギン*{{W}}<!--
+						   07-07-->[[Pygmalion]]{{W}}<!--
+						   07-17-->[[Overwrite]]{{W}}<!--
+                           07-19-->[[filozofio|filozofio -Другой-]]{{W}}<!--
+						   07-22-->[[雨落箱庭|あめふるはこにわ]]{{W}}<!--
+						   07-24-->[[「S」]]{{W}}<!--
+                           07-28-->[[at(OSTER project)|＠]]{{W}}<!--
+						   07-31 00:09-->[[殉情Japanesque|心中じゃぱねすく]]{{W}}<!--
+						   07-31 11:58-->[[双色]]{{W}}<!--
+						   08-01-->ニコニコ替え唄メドレー 番外編*{{W}}<!--
+						   08-07 08:08-->[[La Pucelle|ラ・ピュセル -La Pucelle de la Flamme-]]{{W}}<!--
+                           08-07 10:22-->[[EMPTY]]{{W}}<!--
+                           08-08-->[[Crimson Camellia]]{{W}}<!--
+                           08-12-->[[梦的续章|夢の続き]]{{W}}<!--
+                           08-13-->[[Ignition]]{{W}}<!--
+                           08-22-->[[SUPER AGOANIKI BEAT Vol.2|SUPER AGOANIKI BEAT Vol.2]]{{W}}<!--
+						   09-02--><del>[[虹色＊冒险|ニジイロ＊アドベンチュア（STG-Remake）]]*</del>{{W}}<!--
+						   09-08 00:44-->[[I sing for you]]{{W}}<!--
+                           09-08 07:06-->マリオネット*{{W}}<!--
+                           09-10-->歌劇「魔笛」第2幕より 夜の女王のアリア*{{W}}<!--
+                           09-19-->[[For a Dead Girl+]]{{W}}<!--
+                           09-24 02:34-->[[BEAT!|「BEAT!」]]{{W}}<!--
+                           09-24 02:53-->[[Toy Box]]{{W}}<!--
+                           09-28-->[[不眠之森的美人的侍女|眠れぬ森の美女の侍女]]{{W}}<!--
+                           10-04-->[[Ding-Dong]]{{W}}<!--
+						   10-12-->[[别人（独白）的事|ヒト（リ）ゴト]]{{W}}<!--
+						   10-22-->[[Bad Apple!!(Okano)|Bad Apple!!]]*{{W}}<!--
+						   10-31-->[[Dream Meltic Halloween|ドリィムメルティックハロウィン]]{{W}}<!--
+						   11-09-->[[Desire]]{{W}}<!--
+						   11-16 07:50-->[[Infinite HOLiC|Infinite∞HOLiC]]{{W}}<!--
+						   11-16 13:04-->[[Gravity Reality|Gravity=Reality]]{{W}}<!--
+						   11-19 03:43-->[[Queen Nereid]]{{W}}<!--
+						   11-19 23:01-->[[7／8|7/8]]{{W}}<!--
+                           11-22-->[[Catastrophe]]{{W}}<!--
+                           11-23-->[[Psychopath]]{{W}}<!--
+                           11-24-->[[Virgo|ヴァルゴ]]{{W}}<!--
+						   11-26-->[[漂亮的兜裆布☆恶魔连|プリティふんどし☆悪マレン]]{{W}}<!--
+						   11-30--><del>ダブルラリアット【デュエットPV】*</del>{{W}}<!--
+						   12-07-->[[单人房Stella Theater|独房ステラシアタ]]{{W}}<!--
+						   12-09-->[[Blindness(Treow)|Blindness]]{{W}}<!--
+						   12-10-->[[蔬菜汁|ぽっぴっぽー　～本店一周年だよ、たこ祭りだよ！！版～]]{{W}}<!--
+						   12-13-->欺瞞の雨*{{W}}<!--
+						   12-15-->[[ALONE]]{{W}}<!--
+						   12-17-->サウダージ*{{W}}<!--
+                           12-18-->[[你真是个人渣|あなたはクズだわ]]{{W}}<!--
+                           12-30-->[[爱情：存在理由|愛情レゾンデートル]]{{W}}<!--
+                           12-31-->[[破灭的预感与Ecstasy|破滅の予感とエクスタシー]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--02-09-->[[星屑下的理想乡|星屑ユートピア（英語版）]]{{W}}<!--
+                           02-13-->[[巧克力是爱的子弹|チョコレートイズラブバレット]]{{W}}<!--
+						   02-16--><del>[[恋距离远爱|恋距離遠愛 [セルフカバー]]]</del>{{W}}<!--
+						   03-17-->[[Star Traveler|スタートラベラー]]{{W}}<!--
+						   04-26-->[[叹息(kous)|タメイキ]]{{W}}<!--
+						   04-30--><del>[[NEL/Yasaguremix|NEL - やすぐれmix直し版]]</del>{{W}}<!--
+						   05-01-->[[如虎添翼|虎に翼]]{{W}}<!--
+						   05-02-->[[NEL/Yasaguremix|NEL Yasaguremix]]{{W}}<!--
+						   05-12-->[[流恋華月]]{{W}}<!--
+						   05-16-->[[Fantasia Nr.1]]{{W}}<!--
+						   05-17-->[[胧月(minato)|朧月]]{{W}}<!--
+						   07-04-->[[夏模样|ナツモヨウ]]{{W}}<!--
+						   07-12-->[[More More World|モアモアワールド]]{{W}}<!--
+						   08-09-->[[天中叶舟|天の笹舟]]{{W}}<!--
+						   08-13-->[[失恋Disco|失恋ディスコ]]{{W}}<!--
+						   08-28-->[[Powerless]]{{W}}<!--
+						   09-02-->[[Icarus]]{{W}}<!--
+						   09-06-->[[笼#歌曲|籠]]{{W}}<!--
+						   09-13-->[[Between The Real and Fairy tale.]]{{W}}<!--
+						   09-24-->[[恋爱素描|ラブスケッチ]]{{W}}<!--
+						   09-27-->[[Falling Snow]]{{W}}<!--
+						   11-09-->[[梦之岛|夢ノ島]]{{W}}<!--
+						   11-19-->[[Mind Flower]]{{W}}<!--
+						   11-23-->[[Crescent Mark]]{{W}}<!--
+						   11-25-->[[My Savior]]{{W}}<!--
+						   12-01-->[[秋風恋歌]]{{W}}<!--
+						   12-09-->[[Jihad?]]{{W}}<!--
+						   12-25-->[[殻]]{{W}}<!--
+						   12-26-->[[花鸟风月|花鳥風月～Full ver～]]{{W}}<!--
+						   12-31-->[[花圈|花結び]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

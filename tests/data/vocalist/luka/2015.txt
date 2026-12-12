@@ -1,0 +1,60 @@
+{{Navbox
+|name = 巡音流歌/2015
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2015年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--12-30-->[[那些VOCALOID们只是重复着Tetteyterettey|ボーカロイドたちがただﾃｯﾃｰﾃﾚｯﾃｰするだけ]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--02-13-->[[七宗罪与罚|七つの罪と罰]]{{W}}<!--
+                           03-19 20:00-->[[Sugarvine|シュガーバイン]]{{W}}<!--
+						   03-19 22:00-->[[First Lady|ファーストレディー]]{{W}}<!--
+						   03-28-->[[Love Me If You Can]]{{W}}<!--
+						   04-02-->[[REVOLVER]]{{W}}<!--
+						   05-04-->[[Girl's Talk|ガールズトーク]]{{W}}<!--
+						   05-29-->[[四面楚歌|四面楚歌 ver.D/D]]{{W}}<!--
+						   07-04-->[[Million Dollar Dreamer|ミリオンダラードリーマー]]{{W}}<!--
+						   07-30-->[[海贼F的肖像|海賊Fの肖像]]{{W}}<!--
+						   08-16-->[[BURNING]]{{W}}<!--
+						   08-18-->[[Last of Me]]{{W}}<!--
+						   08-29-->[[Glucagon|グルカゴン]]{{W}}<!--
+						   10-10-->[[翩然起舞|ひらひら]]{{W}}<!--
+						   10-18-->[[Painter|paintër]]{{W}}<!--
+						   11-27-->[[花丸哔哔只给好孩子|はなまるぴっぴはよいこだけ]]*}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-24-->[[濫觴]]{{W}}<!--
+                           03-19--><del>[[First Lady|ファーストレディー]]</del>{{W}}<!--
+						   03-21 00:05-->[[革命(SignalP)|革命]]{{W}}<!--
+						   03-21 00:14-->[[La Pucelle|ラ・ピュセル]]{{W}}<!--
+						   03-27-->[[Secret Romance|シークレットロマンス]]{{W}}<!--
+						   03-31-->[[泪水的证明|涙の証明]]{{W}}<!--
+						   05-01-->[[心脏、砰砰|ココロ、ユラユラ]]{{W}}<!--
+						   06-26-->[[摇篮(otetsu)|ゆりかご]]{{W}}<!--
+						   08-24-->[[Hi-Fi Raver|ハイファイレイヴァー-Very Easy Remix-]]{{W}}<!--
+						   09-25-->[[再见初恋|Sayonara Hatsukoi]]{{W}}<!--
+						   09-28-->[[恋色旋律~有你的幸福]]{{W}}<!--
+						   11-09-->[[侧脸|横顔]]{{W}}<!--
+						   12-08-->[[執着列車]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

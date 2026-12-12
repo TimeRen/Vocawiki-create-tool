@@ -1,0 +1,45 @@
+{{Navbox
+|name = 巡音流歌/2017
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2017年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-09-->[[El Tango Egoista|エル・タンゴ・エゴイスタ]]{{W}}<!--
+		                   04-28-->[[那些VOCALOID们只是在重复着二和弦并叫喊着Tetteyterettey|ボーカロイドたちが2コードくり返してﾃｯﾃｰﾃﾚｯﾃｰとか叫ぶだけ]]{{W}}<!--
+						   12-21-->[[KILLER B]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--02-10-->Happy Synthesizer（ハッピーシンセサイザ English ver.）*{{W}}<!--
+                           03-30-->[[accidentally]]{{W}}<!--
+						   05-17-->[[Second Kiss|セカンド・キス]]*{{W}}<!--
+						   07-28-->[[SUPER DAYS]]{{W}}<!--
+						   10-09-->[[Stepper|Steppër]]{{W}}<!--
+						   10-20-->[[Makes You a Fighter]]{{W}}<!--
+						   12-31-->君氏危うくも近うよれ*}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--06-07-->[[废旧交响曲|ガラクタ・シンフォニー]]{{W}}<!--
+                           08-30-->[[Stepper|Steppër (Sound Only Ver.)]]{{W}}<!--
+						   10-07-->[[昏暗与空白|暗澹と空白]]{{W}}<!--
+						   12-05-->[[天雪乱舞|天雪ノ乱舞【リメイク】]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

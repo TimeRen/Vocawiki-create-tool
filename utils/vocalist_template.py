@@ -64,6 +64,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -389,6 +390,9 @@ class VocalistSong:
     # 站上标了「翻唱」：模板里要在曲目后面写 `*`（用户 2026-10-01）。
     # 殿堂页的 `(翻)` 与既有模板的 `*` 都往这里收。
     cover: bool = False
+    # 站上把已删除的稿件写成 `<del>曲目</del>`（实测 `Template:巡音流歌/2009` 的
+    # `Amazing Grace`）：生成时也照这样包一层，名单才不会丢。
+    deleted: bool = False
     # 站上按「无法收录」处理（殿堂页写 `{{假链|条目名|理由}}`）：模板里**只写日文名、
     # 不给链接**（实测旧 `Template:歌爱雪` 的 `{{lj|パラオナボーイ}}*`）。
     unlinked: bool = False
@@ -552,6 +556,7 @@ class VocalistWork:
     # 「歌姬模板样式改成从空开始」）—— 不写 style 参数就是 Navbox 默认灰底；
     # 既有模板的样式由 `parse_styles()` 原样顶上（见 `effective_styles()` 的注释）。
     styles: Dict[str, str] = field(default_factory=dict)
+    raw_styles: Dict[str, str] = field(default_factory=dict)   # 既有页面的原样式串
     relation: str = ""                          # 「相关人物」那一栏的原文（从既有模板继承）
     # 除了「歌曲」「相关人物」之外**原样保留**的栏（`[(栏名, 块原文)]`）——
     # 用户 2026-10-01：拆 `Template:IA` 时「演唱会」「官方专辑」要留在主模板里。
@@ -561,6 +566,10 @@ class VocalistWork:
     # 既有的**年份子页**正文（空 = 这位歌姬还没有年份子页）：拿它对齐两处站上不统一的
     # 写法 —— 标题里名字与年份之间要不要空格、要不要 `|abovestyle`（见 `build_year_page()`）。
     existing_year: str = ""
+    # 既有各页的正文：`{完整标题: 正文}`（主模板 / doc / 每张年份子页）。
+    # 拿来「内容没变就原样沿用」—— 站上这些页面是人工调过排版、颜色、注释的，
+    # 只要曲目名单没变，就不要用程序排版的版本去覆盖它（用户 2026-12-12）。
+    existing_pages: Dict[str, str] = field(default_factory=dict)
     # **合并子页**：站上把早年的曲子并在同一张子页里（实测 `Template:可不/2021及以前`，
     # 里面按年分小栏）。这里是那个年份（`"2021"`）；空 = 一年一页。
     # 值由 `merge_until_from_wiki()`（联网查 `Template:<歌姬>/*`）自动认出来，
@@ -600,6 +609,7 @@ class VocalistWork:
                             extra_groups=[(title, block) for title, block in self.extra_groups],
                             existing=self.existing, existing_doc=self.existing_doc,
                             existing_year=self.existing_year,
+                            existing_pages=dict(self.existing_pages),
                             merge_until=self.merge_until,
                             subpages_only=self.subpages_only, other_years=self.other_years,
                             summary=self.summary, flags=[dict(flag) for flag in self.flags],
@@ -2075,6 +2085,16 @@ def _clean_label(label: str) -> str:
     moused = re.match(r"^\{\{\s*mousetext\s*\|([^|}]*)(?:\|[^{}]*)?\}\}$", value, re.IGNORECASE)
     if moused:
         value = moused.group(1)
+    # 站上 2010 年代之后的分组标签写成了颜色模板（`Template:巡音流歌/2009` 的
+    # `|group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}`、`{{color|#FFF|其他}}`）：
+    # 先把显示文字抠出来，否则整条标签会被当成空串 → 曲子全被认成「其他」栏。
+    value = re.sub(r"\{\{\s*coloredlink\s*\|[^|}]*\|[^|}]*\|([^{}]*)\}\}", r"\1",
+                   value, flags=re.IGNORECASE)
+    value = re.sub(r"\{\{\s*color\s*\|[^|}]*\|([^{}]*)\}\}", r"\1", value,
+                   flags=re.IGNORECASE)
+    # 标签后面的 `{{注|…}}` / `<sup class="annotation">…</sup>` 只是说明文字
+    value = re.sub(r"<sup\b[^>]*>.*?</sup>", "", value, flags=re.IGNORECASE | re.DOTALL)
+    value = re.sub(r"<[^>]+>", "", value)
     value = clean_title(re.sub(r"\{\{[^{}]*\}\}", "", value))
     return value.strip()
 
@@ -2144,6 +2164,9 @@ def _entry_item(part: str) -> Optional[Dict[str, object]]:
     # 那不是曲子，别拿它去补一条无名曲目（用户 2026-10-01 在人工复核里看到的就是它）。
     if re.search(r"</?(?:tr|th|td|table|div|span|caption)\b", raw, re.IGNORECASE):
         return None
+    deleted = "<del>" in raw.lower()
+    if deleted:
+        raw = re.sub(r"</?del>", "", raw, flags=re.IGNORECASE).strip()
     cover = bool(COVER_MARK_RE.search(raw)) or raw.endswith(COVER_MARK)
     if cover:
         raw = raw.rstrip(COVER_MARK).rstrip()
@@ -2163,7 +2186,7 @@ def _entry_item(part: str) -> Optional[Dict[str, object]]:
         return None                                  # 只剩引号 / 标点的（`''`）也不要
     sup = SUP_MARK_RE.search(raw)
     return {"title": title, "ja": ja, "cover": cover, "unlinked": not title,
-            "anchor": anchor,
+            "anchor": anchor, "deleted": deleted,
             "engine": clean_title(sup.group(1)) if sup else "", "comment": comment}
 
 
@@ -2356,8 +2379,10 @@ def load_existing(work: VocalistWork) -> VocalistWork:
     texts = wiki_api.fetch_pages_text(wanted)
     work.existing = texts.get(title) or ""
     work.existing_doc = texts.get(f"{title}/doc") or ""
+    work.existing_pages = {key: value for key, value in texts.items() if value}
     if work.existing:
         work.styles = parse_styles(work.existing)
+        work.raw_styles = _raw_styles(work.existing)
         work.relation = extract_relation(work.existing)
         # 「演唱会」「官方专辑」这类栏（用户 2026-10-01）：原样搬过来，拆分时也不能丢
         work.extra_groups = [(title, block) for title in EXTRA_GROUP_TITLES
@@ -2646,6 +2671,15 @@ def effective_styles(work: VocalistWork) -> Dict[str, str]:
     return {**base, **(work.styles or {})}
 
 
+_RAW_STYLE_RE = re.compile(
+    r"^\|\s*(titlestyle|groupstyle|liststyle|evenstyle)\s*=\s*(.+?)\s*$", re.MULTILINE)
+
+
+def _raw_styles(text: str) -> Dict[str, str]:
+    """既有模板头部里 `titlestyle` 等参数的**原样**取值（保留 `-webkit-text-fill-color` 这类声明）。"""
+    return {key: value for key, value in _RAW_STYLE_RE.findall(str(text or ""))}
+
+
 def parse_styles(text: str) -> Dict[str, str]:
     """从既有模板里读回六色（`titlestyle` / `groupstyle` / `liststyle`）。
 
@@ -2781,6 +2815,18 @@ def _sep_indent(list_indent: str) -> str:
     return list_indent + "      "
 
 
+_COMMENT_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?")
+
+
+def _comment_date(date: object) -> str:
+    """投稿时间注释里的日期：站上写 `MM-DD HH:MM`（年份由子页标题决定，不重复写）。"""
+    match = _COMMENT_DATE_RE.search(str(date or ""))
+    if not match:
+        return ""
+    _, month, day, hour, minute = match.groups()
+    return f"{month}-{day}{f' {hour}:{minute}' if hour else ''}"
+
+
 def _songs_line(songs: Sequence[VocalistSong], list_indent: str = "") -> str:
     """曲目列：**一首一行**，中间用 `{{W}}<!--\n<缩进>-->` 接起来，**整段只包一层 `{{lj|…}}`**。
 
@@ -2799,10 +2845,26 @@ def _songs_line(songs: Sequence[VocalistSong], list_indent: str = "") -> str:
 
     翻唱曲目后面要跟一个 `*`（用户 2026-10-01）—— `*` 写在链接**外面**、注释分隔符之前。
     """
-    links = [song.bare_link + (f"<sup>{song.super_engine}</sup>" if song.super_engine else "")
-             + (COVER_MARK if song.cover else "")
-             for song in songs if song.bare_link]
-    joined = ("{{W}}<!--\n" + _sep_indent(list_indent) + "-->").join(links)
+    chunks: List[str] = []
+    items = [song for song in songs if song.bare_link]
+    for index, song in enumerate(items):
+        link = (song.bare_link
+                + (f"<sup>{song.super_engine}</sup>" if song.super_engine else "")
+                + (COVER_MARK if song.cover else ""))
+        if song.deleted:
+            link = f"<del>{link}</del>"      # 站上把已删除的稿件划掉（`Template:巡音流歌/2009`）
+        date = _comment_date(song.date)
+        if index:
+            # 站上写法：注释在上一行 `{{W}}<!--` 处打开，这一行「投稿时间 -->」接上
+            chunks.append("\n" + _sep_indent(list_indent))
+            chunks.append(f"{date}-->" if date else "-->")
+            chunks.append(link)
+        else:
+            chunks.append(f"<!--{date}-->" if date else "")
+            chunks.append(link)
+        if index < len(items) - 1:
+            chunks.append("{{W}}<!--")
+    joined = "".join(chunks)
     return f"{{{{lj|{joined}}}}}" if joined else ""
 
 
@@ -2986,7 +3048,20 @@ def _song_value(songs: Sequence[VocalistSong], with_years: bool, styles: Dict[st
     return _subgroup(groups, styles, indent)
 
 
+TITLE_PARAM_RE = re.compile(r"^\|title\s*=\s*(.+)$", re.MULTILINE)
+
+
+def _existing_title(work: VocalistWork) -> str:
+    """既有模板 `|title` 的原样写法（含 ∞ 图标、颜色 span）；没有就空串。"""
+    match = TITLE_PARAM_RE.search(str(work.existing or ""))
+    return match.group(1).strip() if match else ""
+
+
 def _title_line(work: VocalistWork, suffix: str = "") -> str:
+    if not suffix:
+        raw = _existing_title(work)
+        if raw:
+            return raw                          # 站上人工加的图标 / 注音都在这行里，别重排
     fg = str(effective_styles(work).get("titleFg") or "").strip() or "#333333"
     return f"{{{{coloredlink|{fg}|{work.name}{suffix}}}}}"
 
@@ -2996,15 +3071,21 @@ def _state_param(style: str) -> str:
 
 
 def _head(work: VocalistWork, name: str, title: str, styles: Dict[str, str],
-          state: str, extra: Sequence[str] = ()) -> List[str]:
+          state: str, extra: Sequence[str] = (), invoke: bool = False) -> List[str]:
     """Navbox 头部（`extra` 用来插 `|abovestyle = …` 这种额外参数，位置照站上）。"""
     params = style_params(styles)
-    lines = ["{{Navbox", f"|name = {name}", f"|title = {title}", state]
+    opener = "{{#invoke:Nav|box" if invoke else "{{Navbox"
+    lines = [opener, f"|name = {name}", f"|title = {title}", state]
+    raw = dict(_raw_styles(work.existing)) if (work.existing and not invoke) else {}
     for key in ("titlestyle", "groupstyle", "liststyle"):
-        if params[key]:
+        if raw.get(key):
+            lines.append(f"|{key} = {raw[key]}")      # 站上的原样式串（含 -webkit- / text-shadow）
+        elif params[key]:
             lines.append(f"|{key} = {params[key]}")
     lines.extend(extra)
-    if styles.get("groupBg"):
+    if raw.get("evenstyle"):
+        lines.append(f"|evenstyle = {raw['evenstyle']}")
+    elif styles.get("groupBg"):
         # 主模板外层也要写 evenstyle（`Template:IA/2011` revid 273247 起、
         # 实测 `Template:IA/2013` / `Template:歌爱雪` / `Template:重音Teto` 都有）：
         # 奇偶行底色比分组底色暗 90 级，写法跟下面 subgroup 里那条一模一样。
@@ -3025,11 +3106,16 @@ def _includeonly(work: VocalistWork) -> str:
 
 def build_main_template(work: VocalistWork) -> str:
     """主模板：不拆分时是完整导航框；拆分时只留「相关人物 + 各年份的转接行」。"""
+    raw_main = _unchanged_main_template(work)
+    if raw_main:
+        return raw_main
     styles = effective_styles(work)
     if work.split:
+        # 站上主模板用的是 `{{#invoke:Nav|box`（`Template:巡音流歌` / `Template:重音Teto`），
+        # 年份子页才是 `{{Navbox`；模块写法支持 `|subgroup` 与整页折叠。
         lines = _head(work, work.name, _title_line(work), styles,
                       "|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|"
-                      "mw-collapsible mw-collapsed}}")
+                      "mw-collapsible mw-collapsed}}", invoke=True)
         index = 1
         if work.relation:
             # ⚠️ **不写** `|groupN = 相关人物`：那个块自己就是 `{{#invoke:Nav|box|subgroup
@@ -3144,6 +3230,9 @@ def build_year_page(work: VocalistWork, year: str) -> str:
     * `|abovestyle`：既有子页写了就照搬，没写就不写（`_year_above_style()`）；
     * 分类挂的是 **`[[Category:<歌姬>模板]]`**、不是「虚拟歌手模板」。
     """
+    raw_page = _unchanged_year_page(work, year)
+    if raw_page:
+        return raw_page
     styles = effective_styles(work)
     songs = work.songs_in(year)
     suffix = work.year_suffix(year)
@@ -3330,8 +3419,23 @@ def _rank_value(rank: str, station_map: Dict[str, List[VocalistSong]],
     return _subgroup(groups, styles, "")
 
 
+def _unchanged_doc(work: VocalistWork) -> str:
+    """文档页里列到的年份清单没变 → 原样沿用（站上 doc 是人工写的长文案）。"""
+    text = str(work.existing_doc or "")
+    if not text:
+        return ""
+    pattern = re.compile(r"\[\[" + re.escape(TEMPLATE_PREFIX) + re.escape(work.name) +
+                         r"/([^\]|]+)\]\]")
+    found = [match.group(1).strip() for match in pattern.finditer(text)]
+    wanted = [work.year_suffix(year) for year in work.years()]
+    return text if found == wanted else ""
+
+
 def build_doc(work: VocalistWork) -> str:
     """`Template:<歌姬>/doc`：说明 + 各年份子页的清单（照 `Template:重音Teto/doc` 写）。"""
+    raw_doc = _unchanged_doc(work)
+    if raw_doc:
+        return raw_doc
     lines: List[str] = [
         f"* 本模板收录[[{work.name}]]演唱的歌曲，曲子多，按投稿年份拆成子页。",
         "* 传说曲 / 殿堂曲等各栏按投稿时间排序，「其他」栏按收录顺序排。",
@@ -3355,6 +3459,125 @@ def build_doc(work: VocalistWork) -> str:
         lines.append("</div>")
     lines.append(DOC_CATEGORY)                 # `Template:重音Teto/doc` 实测
     return "\n".join(lines) + "\n"
+
+
+def _signature_name(*values: object) -> str:
+    """签名里用来比较的曲名：日文名优先、中文名兜底（`_entry_item()` 对红链只给日文名）。"""
+    for value in values:
+        text = unicodedata.normalize("NFC", str(value or "")).strip()
+        if text:
+            return text.replace("\u3000", " ")
+    return ""
+
+
+def _signature_row(rank: object, station: object, year: object, name: object,
+                   cover: object, unlinked: object, deleted: object,
+                   engine: object, anchor: object) -> Tuple[object, ...]:
+    """「谁、在哪一栏 / 站点、带什么记号」——不比较 `title`/`ja` 谁兜底了谁。"""
+    return (str(rank or ""), str(station or ""), str(year or ""),
+            _signature_name(name), bool(cover), bool(unlinked), bool(deleted),
+            _signature_name(engine), str(anchor or ""))
+
+
+def _entry_signature(entries: Sequence[Dict[str, object]]) -> Tuple[Tuple[object, ...], ...]:
+    """既有页面里读出来的曲目 → 可比较的签名。"""
+    rows = []
+    for entry in entries:
+        rows.append(_signature_row(entry.get("rank"), entry.get("station"), entry.get("year"),
+                                   entry.get("ja") or entry.get("title"),
+                                   entry.get("cover"), entry.get("unlinked"),
+                                   entry.get("deleted"), entry.get("engine"),
+                                   entry.get("anchor")))
+    return tuple(sorted(rows))
+
+
+def _songs_signature(songs: Sequence[VocalistSong], year: str = "",
+                     until: str = "") -> Tuple[Tuple[object, ...], ...]:
+    """要写进页面的曲目 → 与 `_entry_signature()` 同一种签名。"""
+    rows = []
+    for song in songs:
+        if year:
+            places = song.places_in(year, until)
+        else:
+            places = list(song.places) or [(RANK_OTHER, STATION_NICO)]
+        for rank, station in places:
+            rows.append(_signature_row(
+                rank, station,
+                year or song.place_years.get((rank, station)) or song.year or "",
+                song.ja or song.title, song.cover, song.unlinked, song.deleted,
+                song.super_engine, song.anchor))
+    return tuple(sorted(rows))
+
+
+def _existing_page(work: VocalistWork, key: str) -> str:
+    """既有页的正文（没有就是空串）。"""
+    return str((work.existing_pages or {}).get(key) or "")
+
+
+_LOOSE_SUFFIX_RE = re.compile(r"\s*(?:[（(【\[][^（）()【】\[\]]*[）)】\]]|[-‐－][^-‐－]{0,20}[-‐－])\s*$")
+
+
+def _loose_name(name: object) -> str:
+    """比对「同一首」时用的宽曲名：去掉结尾的括号补充与 `-…-` 版本标记。"""
+    text = _signature_name(name).lower()
+    text = text.replace(" ", "").replace("　", "")
+    while True:
+        shortened = _LOOSE_SUFFIX_RE.sub("", text)
+        if shortened == text or not shortened:
+            return text
+        text = shortened
+
+
+def _loose_match(left: str, right: str) -> bool:
+    """宽比对曲名：`ver.D/D`、`[Remake]` 这类版本后缀与 `アンチ・` 前缀都算同一首。"""
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    short, long = (left, right) if len(left) <= len(right) else (right, left)
+    return len(short) >= 2 and short in long
+
+
+def _row_present(row: Tuple[object, ...], pool: List[Tuple[object, ...]]) -> bool:
+    """页面里有没有这一行（曲名按 `_loose_name()` 放宽，名次/站点/年份严格相等）。"""
+    rank, station, place_year, name = row[:4]
+    key = _loose_name(name)
+    for other in pool:
+        if other[0] != rank or other[1] != station or other[2] != place_year:
+            continue
+        if _loose_match(key, _loose_name(other[3])):
+            return True
+    return False
+
+
+def _unchanged_year_page(work: VocalistWork, year: str) -> str:
+    """内容没变的年份子页 → 原样返回，交给程序重排会把人工排版改掉。
+
+    判「没变」用的是「要写的每一行页面里都已经有」（曲名放宽到副标题/版本标记），
+    这样页面里人工补的英文版、自编曲等额外条目不会被当成变化而触发整页重排。
+    """
+    if work.merged_page(year):
+        return ""                        # 合并子页的年份分层先不沿用
+    key = f"{work.template_title}/{work.year_suffix(year)}"
+    text = _existing_page(work, key)
+    if not text:
+        return ""
+    existing = _entry_signature(template_song_entries(text, year))
+    wanted = _songs_signature(work.songs_in(year), year)
+    if not wanted:
+        return ""
+    return text if all(_row_present(row, existing) for row in wanted) else ""
+
+
+def _unchanged_main_template(work: VocalistWork) -> str:
+    """拆分后的主模板：年份转接行没变 → 原样沿用（含样式、图标、分类写法）。"""
+    if not work.existing or not work.split:
+        return ""
+    pattern = re.compile(r"\|\s*list\d+\s*=\s*\{\{" + re.escape(work.name) +
+                         r"/([^|}]+)\|")
+    found = [match.group(1).strip() for match in pattern.finditer(work.existing)]
+    wanted = [work.year_suffix(year) for year in work.years()]
+    return work.existing if found == wanted else ""
 
 
 def template_links(text: str) -> List[str]:

@@ -628,7 +628,7 @@ class CoverAndRedLinkTest(unittest.TestCase):
         song = work.songs[0]
         self.assertTrue(song.unlinked)
         self.assertEqual("{{lj|パラオナボーイ}}", song.link)
-        self.assertIn("{{lj|パラオナボーイ*}}", vt._songs_line([song]))
+        self.assertIn("{{lj|<!--01-09-->パラオナボーイ*}}", vt._songs_line([song]))
 
     def test_continuation_lines_are_read(self):
         """曲目一条一行，续行以 `-->` 开头 —— 不接回上一条 `|listN` 就会只读到第一首。"""
@@ -899,7 +899,7 @@ class RedLinkHallSongTest(unittest.TestCase):
         self.assertEqual([(vt.RANK_HALL, vt.STATION_NICO)], song.places)
         self.assertIn("VocaDB", song.note)
         self.assertEqual(1, len(work.flags))                 # 补进来的一律进待复核
-        self.assertIn("{{lj|[[炎上的christmas|炎上のメリークリスマス]]}}",
+        self.assertIn("{{lj|<!--12-23-->[[炎上的christmas|炎上のメリークリスマス]]}}",
                       vt._songs_line([song]))
 
     def test_cover_mark_on_the_matching_entry_is_kept(self):
@@ -1861,7 +1861,7 @@ class BuildTemplateTest(unittest.TestCase):
         self.assertIn("|group1 = niconico", text)
         self.assertIn("|group1 = bilibili", text)
         self.assertIn("|group1 = YouTube", text)
-        self.assertIn("{{lj|[[催眠者|メズマライザー]]}}", text)
+        self.assertIn("{{lj|<!--01-14-->[[催眠者|メズマライザー]]}}", text)
         self.assertIn("<includeonly>{{#if: {{{ nocate | }}} | | {{ac|重音Teto歌曲}} }}"
                       "</includeonly>", text)
 
@@ -1877,7 +1877,7 @@ class BuildTemplateTest(unittest.TestCase):
         text = vt.build_year_page(self.work, "2024")
         # `|list1 = ` 那行缩进 4 格（`    |list1 = …`），`-->` 再深 6 格
         # （列表按投稿日期排，新加的那首没有日期 → 排在前面）
-        self.assertIn("{{lj|[[第二首|二番目]]{{W}}<!--\n          -->"
+        self.assertIn("{{lj|[[第二首|二番目]]{{W}}<!--\n          01-14-->"
                       "[[催眠者|メズマライザー]]}}", text)
         self.assertNotIn(" • ", text)                  # 老的 ` • ` 写法不再出现
 
@@ -1889,7 +1889,7 @@ class BuildTemplateTest(unittest.TestCase):
         """
         page = vt.build_year_page(self.work, "2024")
         self.assertNotRegex(page, r"<!--\n[ \t]*-->\{\{lj\|")
-        self.assertRegex(page, r"\|list1 = \{\{lj\|\[\[")
+        self.assertRegex(page, r"\|list1 = \{\{lj\|<!--")
 
     def test_longer_lists_indent_their_continuation_lines(self):
         """嵌套更深的列表，`-->` 跟着 `|listN = ` 的缩进走（站上就是这么排的）。"""
@@ -2007,7 +2007,7 @@ class BuildTemplateTest(unittest.TestCase):
         self.work.split = False
         text = vt.build_main_template(self.work)
         self.assertIn("|group4 = 其他{{注||收录Vocawiki已有条目。}}", text)
-        self.assertIn("|list4 = {{lj|[[旧曲]]}}", text)             # 那一行只有其他栏里这一首
+        self.assertIn("|list4 = {{lj|<!--04-01-->[[旧曲]]}}", text)             # 那一行只有其他栏里这一首
         self.assertNotIn("{{mousetext|部分未殿堂曲", text)    # 单一子栏 → 不套小格
         self.assertNotIn("|list1 = [[旧曲]]", text)
 
@@ -2020,7 +2020,7 @@ class BuildTemplateTest(unittest.TestCase):
         self.assertIn("|group4 = 其他{{注||收录Vocawiki已有条目。}}", text)
         self.assertIn("|group1 = {{mousetext|部分未殿堂曲|指niconico及bilibili投稿}}", text)
         self.assertIn("|group2 = 部分YouTube投稿", text)
-        self.assertIn("{{lj|[[只发YT|ユーチューブ]]}}", text)
+        self.assertIn("{{lj|<!--01-01-->[[只发YT|ユーチューブ]]}}", text)
 
     def test_other_row_can_group_by_year(self):
         """用户 2026-09-30：其他栏也可以**按年份分层**（站上 里命 / 狐子 / 鸣花姬·尊）。"""
@@ -2032,9 +2032,9 @@ class BuildTemplateTest(unittest.TestCase):
         text = vt.build_main_template(self.work)
         body = text[text.index("|group4 = 其他"):]
         self.assertIn("|group1 = 2008年", body)
-        self.assertIn("|list1 = {{lj|[[旧曲]]}}", body)
+        self.assertIn("|list1 = {{lj|<!--04-01-->[[旧曲]]}}", body)
         self.assertIn("|group2 = 2019年", body)
-        self.assertIn("|list2 = {{lj|[[旧曲二]]}}", body)
+        self.assertIn("|list2 = {{lj|<!--02-01-->[[旧曲二]]}}", body)
         self.assertNotIn("{{mousetext|部分未殿堂曲", body)
         self.assertNotIn("催眠者", body)          # 殿埅曲别混进「其他」的年份小格
 
@@ -2043,7 +2043,7 @@ class BuildTemplateTest(unittest.TestCase):
         self.work.other_years = True             # 其他栏只有 2008 年一首
         text = vt.build_main_template(self.work)
         body = text[text.index("|group4 = 其他"):]
-        self.assertIn("|list4 = {{lj|[[旧曲]]}}", body)
+        self.assertIn("|list4 = {{lj|<!--04-01-->[[旧曲]]}}", body)
         self.assertNotIn("2008年", body)          # 就一年 → 不再套一层
 
     def test_the_copy_keeps_the_other_layout(self):
@@ -2079,7 +2079,7 @@ class BuildTemplateTest(unittest.TestCase):
         text = vt.build_main_template(self.work)
         other_line = next(line.strip() for line in text.split("\n")
                           if line.strip().startswith("|list4 = "))
-        self.assertEqual("|list4 = {{lj|[[旧曲]]}}", other_line)
+        self.assertEqual("|list4 = {{lj|<!--04-01-->[[旧曲]]}}", other_line)
         for title in ("催眠者", "テトリス"):
             self.assertNotIn(title, other_line)
 

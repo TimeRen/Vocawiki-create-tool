@@ -1,0 +1,45 @@
+{{Navbox
+|name = 巡音流歌/2025
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2025年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = 
+
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-28-->[[光芒，就在那里。|そこに在る、光。]]{{W}}<!--
+		                   01-31-->[[FUN!!]]{{W}}<!--
+						   02-09-->[[Hello, SEKAI|ハローセカイ]]{{W}}<!--
+						   03-28-->[[D/N/A]]{{W}}<!--
+						   05-12-->[[街灯|ストリートライト]]{{W}}<!--
+						   08-22-->[[VOCAEND]]{{W}}<!--
+						   10-19-->[[星|スター]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-30-->[[HELLO, NEW WORLD!]]{{W}}<!--
+                           02-06-->[[SToRY]]{{W}}<!--
+						   02-22 05:43-->[[腹泻究竟是能止住还是止不住!?|下痢が止まるのか止まらないのかどっちなんだい!?]]{{W}}<!--
+						   02-22 18:11-->[[悲报！我成！啃老族了！|悲報！ワイ！ニート！]]{{W}}<!--
+						   05-20-->[[仿真花束|造花のブーケ]]{{W}}<!--
+						   07-03-->[[Freesia|フリージア]]{{W}}<!--
+						   08-21-->[[Digital Star|デジタルスター]]{{W}}<!--
+						   08-23-->[[创错者|クリヱヰタ]]{{W}}<!--
+						   08-26-->[[演奏|プレイオン]]{{W}}<!--
+						   12-26-->[[铃酱Now！|リンちゃんなう！ver.2025]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

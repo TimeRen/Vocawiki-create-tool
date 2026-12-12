@@ -1,0 +1,113 @@
+{{Navbox
+|name = 巡音流歌/2011
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2011年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-01-->[[Leia]]{{W}}<!--
+                           03-04-->[[Mr.Music]]{{W}}<!--
+						   07-24-->[[Alice in Musicland]]{{W}}<!--
+						   09-02-->[[Hello, Worker]]{{W}}<!--
+						   10-29-->[[闹剧狂想曲|茶番カプリシオ]]{{W}}<!--
+						   11-04-->[[Interviewer|インタビュア]]{{W}}<!--
+						   12-26-->[[下面进入○道|下からマ○コ]]*{{W}}<!--
+						   12-27-->[[铃酱Now！|リンちゃんなう！]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-03-->[[从上往下看的视角|上から目線]]{{W}}<!--
+                           01-13-->[[speed]]{{W}}<!--
+						   01-23-->[[Anderutse|アンデルツェ]]{{W}}<!--
+						   01-27-->[[哈默尔恩的噩梦|ハーメルンの悪夢]]{{W}}<!--
+						   02-08-->[[Eleven Rave Girl|イレヴンレイヴガール]]{{W}}<!--
+						   02-09-->[[少女未遂]]{{W}}<!--
+						   02-22-->[[Sweets & Bitters]]{{W}}<!--
+						   02-26-->[[在冰之中|氷のなかに]]{{W}}<!--
+						   02-28-->[[浪漫主義]]{{W}}<!--
+						   03-07-->[[秘密的放学后|秘密の放課後]]{{W}}<!--
+						   03-10 10:37-->[[白雪赤花]]{{W}}<!--
+						   03-10 20:30-->[[If(无力P)|If]]{{W}}<!--
+						   03-27-->[[不要紧，没关系的。|大丈夫だ、問題ない。]]{{W}}<!--
+						   04-12-->[[SPIRAL GAME]]{{W}}<!--
+						   04-24-->光【宇多田ヒカルカバー】*{{W}}<!--
+						   05-09 12:19-->[[时之物语|クロノ・ストーリー]]{{W}}<!--
+						   05-09 19:11-->[[Heartful Sequence|ハートフルシーケンス]]{{W}}<!--
+						   05-09 21:00-->[[走钢丝|綱渡り]]{{W}}<!--
+						   05-17-->[[Sacred Secret]]{{W}}<!--
+						   06-01-->[[杰基尔|ジキル]]{{W}}<!--
+						   06-16-->[[Femme Fatale]]{{W}}<!--
+						   06-24-->[[魔女]]{{W}}<!--
+						   07-12-->[[奥兹的肢解演出|オズノカイタイショー]]{{W}}<!--
+						   07-16-->[[hello hello|ハローハロー]]{{W}}<!--
+						   07-27-->[[Lady Face]]{{W}}<!--
+						   07-29-->[[悬吊之舞|宙吊りダンシング]]{{W}}<!--
+						   08-09-->[[俄罗斯轮盘|ロシアンルーレット]]{{W}}<!--
+						   08-11-->[[Aspirin|Aspirin]]{{W}}<!--
+						   08-19-->[[Electrical Zombies|Electrical Zombies -Full ver.-]]{{W}}<!--
+						   08-26-->[[曾和你见过的星空|君と見た星空]]{{W}}<!--
+						   08-29-->[[完全性Complex|完全性コンプレックス]]{{W}}<!--
+						   08-31-->[[四面楚歌]]{{W}}<!--
+						   09-01-->1925*{{W}}<!--
+						   09-17-->[[Can you feel the purple truth]]{{W}}<!--
+						   09-19-->[[甲苯|トルエン]]{{W}}<!--
+						   09-26-->[[毒苹果与灰姑娘|毒林檎とシンデレラ]]{{W}}<!--
+						   09-29-->[[地雷原夜道]]{{W}}<!--
+						   10-12-->[[NEXT STAGE]]{{W}}<!--
+						   10-14-->[[VOCALOID们好像在即兴串烧Vocalonation收录曲的样子|ボーカロイドたちがボカロネイション収録曲をセッションしたようです]]*{{W}}<!--
+						   10-21-->[[月夜和黑猫|月夜と黒猫]]{{W}}<!--
+						   10-28-->[[最讨厌|大嫌い]]{{W}}<!--
+						   10-30-->[[万圣节糕点招待把戏|ハロウィンパティスリトリカトルカ]]{{W}}<!--
+						   10-31-->[[天真爛漫]]{{W}}<!--
+						   11-03-->[[Track]]{{W}}<!--
+						   11-08--><del>[[Live in Dead]]</del>{{W}}<!--
+						   12-01-->[[Lollipop Factory]]{{W}}<!--
+						   12-20-->[[野猫|ノラネコ]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-13-->[[Three Queens|スリークイーンズ ～吸血女王伝～]]{{W}}<!--
+                           01-14-->[[PassionFruits|PassionFruits]]{{W}}<!--
+						   01-16-->[[追忆的八音盒|追想のオルゴール]]{{W}}<!--
+						   01-23-->[[粉雪(kazkun)|粉雪]]{{W}}<!--
+						   01-30-->[[au revoir]]{{W}}<!--
+						   03-08-->[[月兔神社|月兎の社]]{{W}}<!--
+						   03-12-->[[My Scream]]{{W}}<!--
+						   03-16-->[[171]]{{W}}<!--
+						   03-27-->[[梦幻曲|トロイメライ]]{{W}}<!--
+						   03-31-->[[Re:bright]]{{W}}<!--
+						   04-14--><del>[[Lilia]]</del>{{W}}<!--
+						   05-06-->[[花一束|花一匁]]{{W}}<!--
+						   05-14-->[[世上唯一的花|世界に一つだけの花]]*{{W}}<!--
+						   05-22-->[[TalkoidP名说出来|ト ク ロ P 名 言 っ て み ろ ！]]{{W}}<!--
+						   06-03-->[[鬼子母神红石榴|鬼子母神ザクロ]]{{W}}<!--
+						   06-07-->[[梦的浮桥|夢の浮橋]]{{W}}<!--
+						   06-13-->[[命座]]{{W}}<!--
+						   07-14-->[[夏風]]{{W}}<!--
+						   07-17-->[[Fall In Love|フォール イン ラブ]]{{W}}<!--
+						   08-12-->[[狂躁hypnosis|狂躁ヒュプノシス]]{{W}}<!--
+						   08-14-->[[Candy(yksb)|Candy]]{{W}}<!--
+						   10-17-->[[Ash]]{{W}}<!--
+						   11-11-->[[+ID]]{{W}}<!--
+						   12-09-->[[月想歌]]{{W}}<!--
+						   12-17-->[[INSTANT KILLER|インスタントキラァ]]{{W}}<!--
+						   12-18-->[[Lie]]{{W}}<!--
+						   12-24-->[[穴]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>

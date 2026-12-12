@@ -1,0 +1,68 @@
+{{Navbox
+|name = 巡音流歌/2013
+|title = {{coloredlink|#FFFFFF|巡音流歌}} <span style="color:#FFFF06; -webkit-text-fill-color:#FFFF06; text-shadow:0 1px 2px #333, 0 0 5px #BFBC00;">∞</span> 2013年歌曲
+|state = {{#ifeq:{{{state|}}}|uncollapsed|mw-uncollapsed|mw-collapsible mw-collapsed}}
+|titlestyle = background:#FFB6C1;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;
+;
+|groupstyle = background:#FFC4CD;color:#FFFFFF
+|abovestyle = background:#FFBDC7;color:#FFFFFF
+;
+|navbar={{#ifeq:{{{1}}}|child|plain|}}
+| {{#ifeq:{{{1}}}|child|child|}}
+|above = {{#ifeq:{{{2}}}|noabove||{{虚拟歌姬年份计算|年份=2009|歌姬名=巡音流歌|color=#FFFFFF}}}}
+    |group1 = {{coloredlink|#FFFFFF|VOCALOID传说曲|传说曲}}
+    |list1 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--02-14-->[[Twilight nighT|Twilight ∞ nighT]]{{W}}<!--
+                           04-02-->[[即使这就是你的幸福|それがあなたの幸せとしても]]{{W}}<!--
+						   10-24-->[[虎视眈眈|虎視眈々]]{{W}}<!--
+						   11-05-->[[怪盗F的剧本～消失的钻石之谜～|怪盗Fの台本〜消えたダイヤの謎〜]]}}
+}}
+    |group2 = {{coloredlink|#FFFFFF|VOCALOID殿堂曲|殿堂曲}}
+    |list2 = {{Navbox subgroup
+        |titlestyle = background:#3680D6;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-01-->[[剧场(shr)|劇場]]{{W}}<!--
+                           01-11-->[[脑浆炸裂少女|脳漿炸裂ガール【セルフカヴァー】]]{{W}}<!--
+						   02-01-->[[存在想象|存在イマジネーション]]{{W}}<!--
+						   02-02-->[[我们所见的|僕らを見ていた]]{{W}}<!--
+						   02-23-->[[Lie|Lie-Music Video]]{{W}}<!--
+						   03-04-->[[Afterglow(OneRoom)|Afterglow]]{{W}}<!--
+						   04-30-->[[AI少女与深层心海|ＡＩ少女と深層心海]]{{W}}<!--
+						   05-02-->[[浅紫色的结束曲|浅紫色のエンドロール]]{{W}}<!--
+						   05-12-->[[Singason|シンガソン]]{{W}}<!--
+						   05-19-->[[jewel]]{{W}}<!--
+						   06-02 19:16-->[[未来永劫]]{{W}}<!--
+						   06-02 21:06-->[[Upper tune|アッパーチューン]]{{W}}<!--
+						   06-09-->[[Record.redo|レコード・レド]]{{W}}<!--
+						   06-10-->[[Wet bluemoon]]{{W}}<!--
+						   07-09-->[[R.O.C.K.E.T]]{{W}}<!--
+						   07-21-->[[cLick cRack]]{{W}}<!--
+						   08-27-->[[Rock'n'Roll Riot]]{{W}}<!--
+						   10-04-->[[Future(OneRoom)|Future]]}}
+}}
+    |group3 = {{color|#FFF|其他}}<sup class="annotation"><span style="color:#FFF">(-{zh:注;zh-hans:注;zh-hant:註}-)</span><span class="annotation-content">收录Vocawiki已有条目。</span></sup>
+    |list3 = {{Navbox subgroup
+        |titlestyle = background:#FFC4CD;color:#FFFFFF
+        |groupstyle = text-align:center;background:#4B90DE;color:#FFFFFF
+        |evenstyle = background:#FFFBFC;color:#FFF;
+	    |list1 = {{lj|<!--01-11-->[[越冬响|フユゴエヒビキ]]{{W}}<!--
+                           01-19-->[[with me]]{{W}}<!--
+						   01-27-->[[Ishtar]]{{W}}<!--
+						   01-29-->[[PARTY NIGHT]]{{W}}<!--
+						   03-01-->[[琥珀色的风|琥珀色の風]]{{W}}<!--
+						   05-29-->[[POMPADOUR]]{{W}}<!--
+						   07-08-->[[birth(otetsu)|birth]]{{W}}<!--
+						   07-24-->[[才华洋溢，缺陷之人|才溢れ、欠落者]]{{W}}<!--
+						   09-06-->[[Sadistic|サディスティック]]{{W}}<!--
+						   09-12-->[[832]]{{W}}<!--
+						   10-16-->[[Hysteria(Pandacchi)|Hysteria]]{{W}}<!--
+						   10-31-->[[Spell of Hallows|スペルオブハロウズ]]{{W}}<!--
+						   11-24-->[[Night and Day|ナイトアンドデイ]]{{W}}<!--
+						   12-04-->[[腐朽之都|腐朽の都]]{{W}}<!--
+						   12-24-->[[舞蹈rider|オドロオドロシクリスマス]]}}
+    }}
+}}<includeonly>{{#if: {{{ nocate | }}} | | [[分类:巡音流歌歌曲]] }}</includeonly><noinclude>{{Documentation|Template:巡音流歌/doc}}[[分类:巡音流歌模板]]</noinclude>
