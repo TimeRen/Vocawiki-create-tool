@@ -377,8 +377,10 @@ class ProducerPanel(QtWidgets.QWidget):
         progress = _Progress(lambda text: self.set_status(text))
         songs = self.work.songs
         producers = pt.work_producer_names(self.work)
+        suffix = pt.disambiguation_suffix(self.work.template_name, self.work.page_name,
+                                          getattr(self.work.artist, "name", ""))
         self._run_background(
-            lambda: pt.fill_missing_names(songs, producers, progress.message.emit),
+            lambda: pt.fill_missing_names(songs, producers, progress.message.emit, suffix),
             self._on_search_done)
 
     def _on_search_done(self, filled: Any) -> None:

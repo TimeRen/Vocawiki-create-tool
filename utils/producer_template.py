@@ -142,9 +142,12 @@ P主条目（如 `雄之助`）里有一堆 `{{Producer_Song|…|条目 = 中文
    有两首 —— shikisai 的（2022）与 全て奴等の所為です。 的（2020，条目就叫 `偏执狂`），
    两首自认的歌名都是 `パラノイア`，光看歌名分不出来。这时比对信息框里的 `|P主 =`：
    里面**没有我们**就不链过去，改写成站上消歧义写法的 `偏执狂(shikisai)`（半角括号，
-   后缀是 P主 名；实测站上也有 `偏执狂(全奴等)` 这种页面）。写了消歧义名之后
-   `page_exists` 记 False（站上还没这个页面 → 红链），回写链入条目时也不会再去改
-   那首别人的歌（用户之前已经销过一笔错：工具往 `偏执狂` 里写了 `{{shikisai}}`）。
+   后缀优先用**模板名**：用户 2026-12-11 拿 `Template:Takenoko_Shonen` 的修订报的，
+   站上写的是 `感情论(Takenoko Shonen)` / `Mirror(Takenoko Shonen)`，而不是
+   `(タケノコ少年)`；`disambiguation_suffix()`）。站上已经有 `曲名(后缀)` 页面时
+   直接复用那个标题（`existing_disambiguated_title()`），没有才写红链；写了消歧义名
+   之后 `page_exists` 记 False（红链），回写链入条目时也不会再去改那首别人的歌
+   （用户之前已经销过一笔错：工具往 `偏执狂` 里写了 `{{shikisai}}`）。
 
 ## 外部来源的中文名（用户 2026-10 要求）
 
@@ -1361,7 +1364,7 @@ SONGBOX_PRODUCER_RE = re.compile(r"\|\s*P\s*主\s*=\s*([^\n]*)")
 
 
 def producer_names(producers) -> List[str]:
-    """把「P主 名」参数规整成一串：**第一个**用来写消歧义后缀，整串用来核对。"""
+    """把「P主 名」参数规整成一串：整串用来核对；写消歧义后缀见 `disambiguation_suffix()`。"""
     if isinstance(producers, str):
         producers = [producers]
     names: List[str] = []
@@ -1373,13 +1376,33 @@ def producer_names(producers) -> List[str]:
 
 
 def work_producer_names(work: "ProducerWork") -> List[str]:
-    """一位 P主 的几种写法：**条目名**（第一个，写消歧义后缀用）/ 模板名 / VocaDB 名。
+    """一位 P主 的几种写法：条目名（第一个）/ 模板名 / VocaDB 名。
 
     用户 2026-09-29 挑的是「跟在「曲目」页「P主」框里填的那个名字一致」（条目名）。
     三种都拿去核对信息框里的 `|P主 =`：实测页面里既有 `[[読谷あかね]]` 也有
     `[[shikisai]]`，还有 `[[Yomitan_Akane|{{lj|読谷あかね}}]]` 这种带下划线的写法。
+
+    写消歧义后缀**不用**这里的第一个，用 `disambiguation_suffix()`：优先级是
+    模板名 → 条目名 → VocaDB 名（用户 2026-12-11 报的 `Takenoko Shonen`）。
     """
     return producer_names([work.page_name, work.template_name, work.artist.name])
+
+
+def disambiguation_suffix(template_name="", page_name="", artist_name="") -> str:
+    """写消歧义后缀时用哪个名字：**模板名优先**，再条目名，最后 VocaDB 名。
+
+    用户 2026-12-11 拿 `Template:Takenoko_Shonen` 的修订（revid 296432）报的：站上
+    消歧义页写的是 `感情论(Takenoko Shonen)` / `Mirror(Takenoko Shonen)`，后缀取的是
+    **模板名**（罗马字）；而工具原来取 `work_producer_names()` 的第一个（条目名），
+    补出来是 `感情论(タケノコ少年)`，跟站点约定对不上。模板名与条目名相同的 P主
+    （如 `Template:椿` → `椿`）结果不变。
+    """
+    for value in (template_name, page_name, artist_name):
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
 
 
 def song_producers(text: str) -> List[str]:
@@ -1423,7 +1446,47 @@ def is_disambiguated(name: str, producer: str = "") -> bool:
     return bool(producer) and str(name or "").endswith(f"({producer})")
 
 
-def search_page_by_song(song: ProducerSong, producer="") -> str:
+def _suffix_candidates(suffix: str, names: Sequence[str]) -> List[str]:
+    """消歧义后缀的候选顺序：传进来的（模板名）→ 条目名 → VocaDB 名。"""
+    out: List[str] = []
+    for value in [suffix] + list(names or []):
+        text = str(value or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def existing_disambiguated_title(title: str, suffixes: Sequence[str]) -> str:
+    """站上已经有「曲名(某个后缀)」页面时返回那个标题，没有返回空串。
+
+    用户 2026-12-11 报的 `Mirror(Takenoko Shonen)`：那一行在工具创建时就已经写好，
+    说明站上这个消歧义页可能已经存在 / 已经被建过。能复用就复用（大小写等按页面标题），
+    免得把已有的页又写成红链。
+    """
+    plain = strip_disambig(str(title or "").strip())
+    if not plain:
+        return ""
+    candidates: List[str] = []
+    for suffix in suffixes or []:
+        suffix = str(suffix or "").strip()
+        if suffix:
+            candidate = f"{plain}({suffix})"
+            if candidate not in candidates:
+                candidates.append(candidate)
+    if not candidates:
+        return ""
+    try:
+        exists = wiki_api.pages_exist(candidates)
+    except Exception as e:                              # noqa: BLE001 - 查不到就当没有
+        logging.warning("检查消歧义页是否存在失败（%s）：%s", plain, e)
+        return ""
+    for candidate in candidates:
+        if exists.get(candidate):
+            return candidate
+    return ""
+
+
+def search_page_by_song(song: ProducerSong, producer="", suffix="") -> str:
     """按日文原名搜维基，返回对得上的**歌曲条目**名（搜不到返回空串）。
 
     `generator=search` 一次请求就带回候选页正文，用它核对四件事：
@@ -1440,8 +1503,10 @@ def search_page_by_song(song: ProducerSong, producer="") -> str:
        改用消歧义名（`偏执狂(shikisai)`，用户 2026-09-29 报的），搜不到别人的同名页
        才轮到它。
 
-    `producer` 是这位 P主 的几种写法（条目名 / 模板名 / VocaDB 名）：**第一个**用来写
-    消歧义后缀，整串用来核对信息框里的 `|P主 =`。
+    `producer` 是这位 P主 的几种写法（条目名 / 模板名 / VocaDB 名）：整串用来核对
+    信息框里的 `|P主 =`；写消歧义后缀时优先用 `suffix`（界面传模板名，见
+    `disambiguation_suffix()`），没传才退回整串的第一个。站上已经有消歧义页
+    （`感情论(Takenoko Shonen)`）时直接复用那个标题。
     """
     term = song.ja or song.cn
     if not term:
@@ -1452,29 +1517,50 @@ def search_page_by_song(song: ProducerSong, producer="") -> str:
         logging.warning("搜索维基条目失败（%s）：%s", term, e)
         return ""
     names = producer_names(producer)
+    suffixes = _suffix_candidates(suffix, names)
     taken = ""
     for title, text in payload:
         if not page_is_song_entry(title, text, term):
             continue
         if names and page_by_other_producer(text, names):
             # 同名但是别人的歌：链过去就指错人了，先记下来
-            taken = taken or disambiguated(title, names[0])
+            taken = taken or title
             continue
         return title
-    if taken:
-        logging.info("《%s》在站上跟别人的歌重名，改用消歧义名「%s」", term, taken)
-    return taken
+    if not taken:
+        return ""
+    base = taken
+    ja_text = str(song.ja or "").strip()
+    # 同一个名字只是大小写不同（`mirror` 页面 vs 本曲 `Mirror`）→ 用本曲自己的写法，
+    # 站上 revid 296432 那行写的是 `Mirror(Takenoko Shonen)`。
+    if ja_text and ja_text != base and _signature(ja_text) == _signature(base):
+        base = ja_text
+    existing = existing_disambiguated_title(base, suffixes)
+    if existing:
+        logging.info("《%s》在站上跟别人的歌重名，站上已有消歧义条目「%s」，直接用它",
+                     term, existing)
+        return existing
+    title = disambiguated(base, suffixes[0] if suffixes else "")
+    if title != taken:
+        logging.info("《%s》在站上跟别人的歌重名，改用消歧义名「%s」", term, title)
+    return title
 
 
 def fill_missing_names(songs: Sequence[ProducerSong], producer="",
-                       progress: Optional[Callable[[str], None]] = None) -> int:
+                       progress: Optional[Callable[[str], None]] = None,
+                       suffix="") -> int:
     """逐首搜维基补中文条目名；返回补了几条（给界面的「从维基补全条目名」按钮用）。
 
     `producer` 见 `search_page_by_song()`：搜到的同名条目要是**别人的**歌，不链过去，
     改写成站上消歧义写法的 `偏执狂(shikisai)`（那个名字站上还没页面 → 红链，`page_exists`
     记 False，后面也不会往那个页面里写导航框）。
+
+    `suffix` 是写消歧义后缀用的名字（界面传模板名，见 `disambiguation_suffix()`）；
+    站上已经有那个消歧义页时 `page_exists` 记 True。
     """
     names = producer_names(producer)
+    suffixes = _suffix_candidates(suffix, names)
+    primary = suffixes[0] if suffixes else ""
     filled = 0
     for index, song in enumerate(songs, start=1):
         if song.cn or not song.ja:
@@ -1490,10 +1576,13 @@ def fill_missing_names(songs: Sequence[ProducerSong], producer="",
                 song.page_exists = True
                 filled += 1
                 continue
-        title = search_page_by_song(song, names)
+        title = search_page_by_song(song, names, suffix=suffix)
         if title:
             song.cn = title
-            song.page_exists = not is_disambiguated(title, names[0] if names else "")
+            song.page_exists = not is_disambiguated(title, primary)
+            if not song.page_exists:
+                # 消歧义名也可能是站上已有的页（如 `Mirror(Takenoko Shonen)`）
+                song.page_exists = existing_disambiguated_title(title, suffixes) == title
             filled += 1
     return filled
 

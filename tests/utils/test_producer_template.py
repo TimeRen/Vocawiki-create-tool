@@ -695,7 +695,8 @@ class ProducerPageTest(unittest.TestCase):
                  pt.ProducerSong(ja="找不到")]
         seen = []
         with mock.patch.object(pt, "search_page_by_song",
-                               side_effect=lambda song, *rest: "找到的页" if song.ja == "要找" else ""):
+                               side_effect=lambda song, *rest, **kw:
+                               "找到的页" if song.ja == "要找" else ""):
             filled = pt.fill_missing_names(songs, ["雄之助"], progress=seen.append)
         self.assertEqual(filled, 1)
         self.assertEqual(songs[1].cn, "找到的页")
@@ -706,10 +707,110 @@ class ProducerPageTest(unittest.TestCase):
         """消歧义名（`偏执狂(shikisai)`）站上还没页面 → `page_exists` 得记 False。"""
         songs = [pt.ProducerSong(ja="パラノイア")]
         with mock.patch.object(pt, "search_page_by_song",
-                               return_value="偏执狂(shikisai)"):
+                               return_value="偏执狂(shikisai)"), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
             pt.fill_missing_names(songs, ["shikisai"])
         self.assertEqual("偏执狂(shikisai)", songs[0].cn)
         self.assertFalse(songs[0].page_exists)
+
+
+OTHER_GENJOU_PAGE = ("感情论", "{{标题替换|{{lj|感情論}}}}\n{{VOCALOID Songbox\n"
+                                "|歌曲名称 = {{lj|感情論}}<br>感情论\n|P主 = [[arisia]]\n"
+                                "|nnd_id = sm35322858\n}}")
+
+OTHER_MIRROR_PAGE = ("Mirror", "{{标题替换|{{lj|Mirror}}}}\n{{VOCALOID Songbox\n"
+                              "|歌曲名称 = {{lj|Mirror}}\n|P主 = [[誰か]]\n}}")
+
+
+class DisambiguationSuffixTest(unittest.TestCase):
+    """消歧义后缀用「模板名」（`Takenoko Shonen`），不是条目名（`タケノコ少年`）。
+
+    用户 2026-12-11 拿 `Template:Takenoko_Shonen` 的修订（revid 296432）报的：
+    站上写的是 `感情论(Takenoko Shonen){{!}}感情論`，而工具补出来是
+    `感情论(タケノコ少年)`。同时站上已有 `Mirror(Takenoko Shonen)` 这类页时直接复用。
+    """
+
+    def test_disambiguation_suffix_prefers_the_template_name(self):
+        self.assertEqual("Takenoko Shonen",
+                         pt.disambiguation_suffix("Takenoko Shonen", "タケノコ少年", "タケノコ少年"))
+        self.assertEqual("タケノコ少年", pt.disambiguation_suffix("", "タケノコ少年", "タケノコ少年"))
+        self.assertEqual("shikisai", pt.disambiguation_suffix("", "", "shikisai"))
+        self.assertEqual("", pt.disambiguation_suffix("", "", ""))
+
+    def test_fill_missing_names_uses_the_template_name_as_suffix(self):
+        songs = [pt.ProducerSong(ja="感情論")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[OTHER_GENJOU_PAGE]), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
+            filled = pt.fill_missing_names(songs, ["タケノコ少年", "Takenoko Shonen"],
+                                           suffix="Takenoko Shonen")
+        self.assertEqual(1, filled)
+        self.assertEqual("感情论(Takenoko Shonen)", songs[0].cn)
+        self.assertEqual("感情论(Takenoko Shonen){{!}}感情論", songs[0].link())
+        self.assertFalse(songs[0].page_exists)
+
+    def test_suffix_falls_back_to_the_page_name(self):
+        """没传 suffix（老调用方式）→ 退回条目名，旧行为不变。"""
+        songs = [pt.ProducerSong(ja="感情論")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[OTHER_GENJOU_PAGE]), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
+            pt.fill_missing_names(songs, ["タケノコ少年", "Takenoko Shonen"])
+        self.assertEqual("感情论(タケノコ少年)", songs[0].cn)
+
+    def test_an_existing_disambiguated_page_is_reused(self):
+        """站上已经有 `感情论(Takenoko Shonen)` → 直接用、`page_exists` 记 True。"""
+        songs = [pt.ProducerSong(ja="感情論")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[OTHER_GENJOU_PAGE]), \
+                mock.patch.object(pt.wiki_api, "pages_exist",
+                                  return_value={"感情论(Takenoko Shonen)": True}):
+            pt.fill_missing_names(songs, ["タケノコ少年", "Takenoko Shonen"],
+                                  suffix="Takenoko Shonen")
+        self.assertEqual("感情论(Takenoko Shonen)", songs[0].cn)
+        self.assertTrue(songs[0].page_exists)
+
+    def test_an_existing_page_title_keeps_its_own_case(self):
+        """页面标题是 `Mirror(Takenoko Shonen)` → 用它自己的大小写，不拼成小写。"""
+        songs = [pt.ProducerSong(ja="Mirror")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[OTHER_MIRROR_PAGE]), \
+                mock.patch.object(pt.wiki_api, "pages_exist",
+                                  return_value={"Mirror(Takenoko Shonen)": True}):
+            pt.fill_missing_names(songs, ["タケノコ少年", "Takenoko Shonen"],
+                                  suffix="Takenoko Shonen")
+        self.assertEqual("Mirror(Takenoko Shonen)", songs[0].cn)
+        self.assertTrue(songs[0].page_exists)
+
+    def test_a_lowercase_page_title_uses_the_songs_own_spelling(self):
+        """重名页标题是小写 `mirror`、本曲写作 `Mirror` → 消歧义名用 `Mirror(...)`。
+
+        站上 revid 296432 里那一行就是 `Mirror(Takenoko Shonen){{!}}Mirror`。
+        """
+        lowercase = ("mirror", "{{标题替换|{{lj|Mirror}}}}\n{{VOCALOID Songbox\n"
+                              "|歌曲名称 = {{lj|Mirror}}\n|P主 = [[Ari]]\n}}")
+        songs = [pt.ProducerSong(ja="Mirror")]
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[lowercase]), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
+            pt.fill_missing_names(songs, ["タケノコ少年", "Takenoko Shonen"],
+                                  suffix="Takenoko Shonen")
+        self.assertEqual("Mirror(Takenoko Shonen)", songs[0].cn)
+
+    def test_search_page_by_song_accepts_the_suffix(self):
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text",
+                               return_value=[OTHER_GENJOU_PAGE]), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
+            self.assertEqual(
+                "感情论(Takenoko Shonen)",
+                pt.search_page_by_song(pt.ProducerSong(ja="感情論"),
+                                       ["タケノコ少年", "Takenoko Shonen"],
+                                       suffix="Takenoko Shonen"))
+            # 不传 suffix → 旧行为
+            self.assertEqual(
+                "感情论(タケノコ少年)",
+                pt.search_page_by_song(pt.ProducerSong(ja="感情論"),
+                                       ["タケノコ少年", "Takenoko Shonen"]))
 
 
 class ExternalNameTest(unittest.TestCase):
