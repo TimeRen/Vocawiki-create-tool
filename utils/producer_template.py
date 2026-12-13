@@ -1600,6 +1600,13 @@ def search_page_by_song(song: ProducerSong, producer="", suffix="") -> str:
             continue
         return title
     if not taken:
+        # 搜不到任何同名/重名条目，但站上可能已经建了「曲名(这位P主)」的消歧义页
+        # （用户 2026-12-13 报的 `etc.(Shinohara Shino)`：`{{links|etc.}}` 是红链，
+        #  而条目其实叫 `etc.(Shinohara Shino)`）。
+        existing = existing_disambiguated_title(term, suffixes)
+        if existing:
+            logging.info("《%s》站上已有消歧义条目「%s」，直接用它", term, existing)
+            return existing
         return ""
     base = taken
     ja_text = str(song.ja or "").strip()

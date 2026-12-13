@@ -610,6 +610,27 @@ class ProducerPageTest(unittest.TestCase):
                              pt.search_page_by_song(pt.ProducerSong(ja="パラノイア"),
                                                     ["shikisai"]))
 
+    def test_search_page_by_song_uses_an_existing_disambiguated_page(self):
+        """搜不到任何同名条目时，站上可能已经有「曲名(这位P主)」的消歧义页。
+
+        用户 2026-12-13 在 Template:Shinohara Shino 里把 {{links|etc.}}（红链）改成
+        etc.(Shinohara Shino){{!}}etc. —— 条目其实叫 etc.(Shinohara Shino)，
+        只是按 etc. 搜不到。旧的 existing_disambiguated_title() 只在「重名」分支用，
+        没重名就直接算红链了。
+        """
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text", return_value=[]), \
+                mock.patch.object(pt.wiki_api, "pages_exist",
+                                  return_value={"etc.(Shinohara Shino)": True}):
+            self.assertEqual(
+                "etc.(Shinohara Shino)",
+                pt.search_page_by_song(pt.ProducerSong(ja="etc."), ["詩乃原しの"],
+                                       suffix="Shinohara Shino"))
+        with mock.patch.object(pt.wiki_api, "search_pages_with_text", return_value=[]), \
+                mock.patch.object(pt.wiki_api, "pages_exist", return_value={}):
+            self.assertEqual("", pt.search_page_by_song(pt.ProducerSong(ja="etc."),
+                                                       ["詩乃原しの"],
+                                                       suffix="Shinohara Shino"))
+
     def test_page_by_other_producer_reads_the_p_mark_field(self):
         self.assertTrue(pt.page_by_other_producer(OTHER_PARANOIA_PAGE, "shikisai"))
         self.assertTrue(pt.page_by_other_producer(OTHER_PARANOIA_PAGE, ["Yomitan Akane"]))
