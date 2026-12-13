@@ -782,7 +782,7 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
             ja = clean_title(links[0][0]) if links else ""
         elif links:
             target = clean_title(links[0][0])
-            ja = clean_title(links[0][1])
+            ja = _plain_display(clean_title(links[0][1]))
         else:
             # 红链写成裸名字：`{{lj|パラオナボーイ}}*` → `パラオナボーイ`
             # （`*` 是站上标「翻唱」的记号，不是名字的一部分）
@@ -1064,7 +1064,15 @@ def _split_alias_chain(raw: str) -> str:
     所以只认**花括号深度 0** 的斜杠。
     """
     depth = 0
+    in_tag = False
     for index, char in enumerate(raw):
+        if in_tag:
+            if char == ">":
+                in_tag = False
+            continue
+        if char == "<":                       # `<big>` / `</big>` 里的 `/` 不是别名分隔符
+            in_tag = True
+            continue
         if raw.startswith("{{", index):
             depth += 1
             continue
@@ -1080,6 +1088,45 @@ def _split_alias_chain(raw: str) -> str:
                 return head
             return raw
     return raw
+
+
+_PLAIN_TEMPLATE_RE = re.compile(r"\{\{([^{}]*)\}\}")
+_PLAIN_TEMPLATE_NAMES = frozenset({
+    "color", "colour", "font", "lj", "ruby", "ルビ", "lang", "黑幕", "文字描边",
+    "strike", "del", "center", "big", "small", "ruby-ja", "ruby_ja",
+})
+_PLAIN_TAG_RE = re.compile(
+    r"</?(?:big|small|sub|sup|b|i|u|s|span|center|font|ruby|rb|rt|rp)\b[^>]*>",
+    re.IGNORECASE)
+
+
+def _plain_display(text: str) -> str:
+    """把「只用来排版的名字模板/标签」展开成显示文字。
+
+    `{{color|red|夕}}{{color|orange|立}}` → 夕立、`<big><big>{{lj|小さな蛹は繭の中}}</big></big>`
+    → 小さな蛹は繭の中（用户 2026-12-13 报的 `Template:MAYU`：工具把逐字着色和 big 一起写进了模板）。
+    只认白名单里的简单模板；`{{font|css={{文字描边|…}}|你的・・・}}` 这种嵌套会内层先展开。
+    """
+    value = str(text or "")
+    for _ in range(6):
+        def _unwrap(match: "re.Match[str]") -> str:
+            body = match.group(1)
+            name, _, rest = body.partition("|")
+            if name.strip().lower() not in _PLAIN_TEMPLATE_NAMES:
+                return match.group(0)
+            params = [part.strip() for part in rest.split("|")]
+            positional = [part for part in params if part and "=" not in part]
+            if not positional:
+                return ""
+            if name.strip().lower() in ("ruby", "ルビ"):
+                return positional[0]
+            return positional[-1]
+        replaced = _PLAIN_TEMPLATE_RE.sub(_unwrap, value)
+        replaced = _PLAIN_TAG_RE.sub("", replaced)
+        if replaced == value:
+            break
+        value = replaced
+    return _PLAIN_TAG_RE.sub("", value).strip()
 
 
 def _declared_ja(text: str) -> str:
@@ -1107,6 +1154,8 @@ def _declared_ja(text: str) -> str:
         value = re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", raw).strip()
         value = re.sub(r"'{2,}", "", clean_title(value)).strip()
         value = re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", value).strip()
+        # 只用来排版的名字模板/标签（`{{color|red|夕}}`、`<big>{{lj|…}}</big>`）展开成文字
+        value = _plain_display(value)
         # `{{lang|ja|六兆年と一夜物語}}` → `六兆年と一夜物語`（站上模板里写的是裸日文名）
         for _ in range(3):
             match = LANG_JA_RE.fullmatch(value)
@@ -2294,7 +2343,7 @@ def _entry_item(part: str) -> Optional[Dict[str, object]]:
         ja = clean_title(links[0][1])
     else:
         title = ""
-        ja = clean_title(re.sub(r"[{}]", "", LJ_OPEN_RE.sub("", raw)))
+        ja = _plain_display(clean_title(re.sub(r"[{}]", "", LJ_OPEN_RE.sub("", raw))))
     if not title and not ja:
         return None
     if not re.search(r"[0-9A-Za-z\u3040-\u30ff\u4e00-\u9fff]", title or ja):
@@ -3277,7 +3326,8 @@ def build_main_template(work: VocalistWork) -> str:
               f"|list{index} = " + "\n".join(
                   _song_value(work.songs, True, styles, "", other_years=work.other_years))]
     # 收尾的 `}}` 紧跟内容，不再空一行（与用户手改后的 `Template:弗里摩侠` 一致）
-    lines += ["}}", _includeonly(work), f"<noinclude>{VOCALIST_TEMPLATE_CATEGORY}</noinclude>"]
+    lines += ["}}", _includeonly(work),
+              f"<noinclude>{{{{Documentation}}}}{VOCALIST_TEMPLATE_CATEGORY}</noinclude>"]
     return "\n".join(lines) + "\n"
 
 

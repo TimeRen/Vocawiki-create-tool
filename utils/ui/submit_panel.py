@@ -262,6 +262,18 @@ class _PageProgress(QtCore.QObject):
             self._handler(item)
 
 
+def flush_current_page(api: Any, editor: Any, current_page: Any = None) -> bool:
+    """把编辑器里的正文写回 `api`（`submit_all()` 之前必须做一次）。"""
+    if api is None or editor is None or current_page is None:
+        return False
+    setter = getattr(api, "set_text", None)
+    if not callable(setter):
+        return False
+    text = editor.toPlainText()
+    setter(text)
+    return True
+
+
 class SubmitPanel(QtWidgets.QWidget):
     """提交页（主窗口里的一页）。流程走到最后一步时点亮，不需要再交回结果。"""
 
@@ -1078,6 +1090,10 @@ class SubmitPanel(QtWidgets.QWidget):
         self._set_actions_enabled()
         self.set_status("正在按顺序提交所有页面…")
         summary = self.summary_edit.text()
+        # ⚠️ 先把当前页编辑器里的正文写回 api，再「全部提交」：否则用户在这一页改的内容
+        # 还没进 `api._texts`，`submit_all()` 会把它当成「内容没变」跳过 —— 用户 2026-12-13
+        # 报的「点全部提交没反应」（只有切页时 `_on_page_selected()` 才会 set_text）。
+        flush_current_page(self.api, self.editor, getattr(self, "_current_page", None))
         progress = _PageProgress(lambda text: self.set_status(text))
         self._run_background(lambda: submit_all(summary, progress.page.emit),
                              self._on_submitted)

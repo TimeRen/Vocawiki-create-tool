@@ -257,8 +257,11 @@ DEFAULT_STYLES: Dict[str, str] = {
 }
 
 # 「== 注释 ==」这类小节标题（`== 注释与外部链接 ==`、`==注释==` 都算）
-NOTE_HEADING_RE = re.compile(r"^={2,}\s*(?:注\s*释|注\s*解|注\s*釋|参\s*考|參\s*考)[^=\n]*=+\s*$",
-                             re.MULTILINE)
+NOTE_HEADING_RE = re.compile(
+    r"^={2,}\s*(?:注\s*释|注\s*解|注\s*釋|参\s*考|參\s*考"
+    r"|外\s*部\s*(?:链|鏈|連)\s*(?:接|結)|相關\s*(?:链|鏈|連)\s*(?:接|結)"
+    r"|相关\s*(?:链|鏈|連)\s*(?:接|結))[^=\n]*=+\s*$",
+    re.MULTILINE)
 # 注释小节里的参考文献行（新模板插在它后面）：`<references/>` 或 `{{reflist}}`。
 # 实测（条目「耻」修订 295110）：用户把模板从 `{{reflist}}` 上方挪到了下方 ——
 # 那条页面写的是 `{{reflist}}` 而不是 `<references/>`，原来的正则匹配不到就插到标题下面了。
@@ -2688,16 +2691,33 @@ def insert_template(text: str, template_name: str, call="", position: str = POSI
     `阿卡贝拉一起唱！！`：revid 251700 留下 `[[分类:弗里摩侠歌曲]]`，用户 251703 手工删除）。
     """
     original = text
+    note = ""
+    moved_note = ""
+    if not rewrite:
+        # 模板已经在页面上、但位置不对（插在注释标题上方/分类后面）→ 先摘掉再按正确位置重插，
+        # 原来的参数（`|collapsed` 之类）保留。`翡翠城市` 就是这样：上一版工具插错位置，
+        # 用户手改后才对（用户 2026-12-13）。
+        text, moved_calls = _move_family_calls_into_note_section(text, template_name)
+        if moved_calls:
+            moved_note = ("；已有的 " + "、".join(moved_calls)
+                          + " 不在注释小节里，已挪到参考文献行的后面")
+            if not call:
+                call = moved_calls[0].strip()[2:-2].strip()
     wanted = _wanted_calls(call) or [str(template_name or "").strip()]
     inner = wanted[0]
-    note = ""
     if rewrite:
         # ⚠️ `contains_template()` 只认裸名字（`{{歌爱雪}}`），认不出 `{{歌爱雪/2009}}`——
         # 所以要先用 `template_state()` 看一遍：已经是目标写法就原样返回（否则会重复插一份）。
         state, _found = template_state(text, template_name, wanted)
         if state == "exact":
             text, dropped = _drop_commented_family_calls(text, template_name)
-            note = f"已包含 {_calls_note(wanted)}，未改动"
+            # 模板已经有了、但不在注释小节的参考文献后面（插在标题上方/分类后面）→ 挪进来
+            text, moved_calls = _move_family_calls_into_note_section(text, template_name)
+            if moved_calls:
+                moved_note = ("；已有的 " + "、".join(moved_calls)
+                              + " 不在注释小节里，已挪到参考文献行的后面")
+            else:
+                note = f"已包含 {_calls_note(wanted)}，未改动"
             if dropped:
                 note += "；并删掉注释里旧的 " + "、".join(dropped)
             # ⚠️ 不能在这里 return：页面里模板已经写好时，手写的 `[[分类:<歌姬>歌曲]]`
@@ -2709,6 +2729,8 @@ def insert_template(text: str, template_name: str, call="", position: str = POSI
                 text = replaced
     if not note:
         text, note = _insert_template(text, template_name, wanted, position)
+    if moved_note:
+        note += moved_note
     # 改写路径也会有「注释里还留着旧调用」的情况，统一清一遍（注释里那句改写它没意义）
     text, dropped = _drop_commented_family_calls(text, template_name)
     if dropped:
@@ -2759,6 +2781,40 @@ def remove_template_from_pages(template_name: str, titles: Sequence[str],
         if progress is not None:
             progress(result)
     return results
+
+
+def _move_family_calls_into_note_section(text: str, template_name: str) -> Tuple[str, List[str]]:
+    """页面里已经有这个模板、但不在注释小节的参考文献后面 → 摘掉，交给 `_insert_template()` 重插。
+
+    用户 2026-12-13 报的 `翡翠城市`（rev 298648）：`{{TOKOTOKO}}` 插在 `== 外部鏈接 ==`
+    标题**上方**、`{{MAYU|collapsed}}` 插在末尾分类行**后面** —— 因为旧代码不把
+    「外部鏈接」这种标题当注释小节，于是走了「没有注释小节」的两个分支。
+    """
+    found = _find_note_heading(text)
+    if found is None or found[1]:
+        return text, []
+    heading = found[0]
+    # 小节内容 = 标题之后、第一行分类之前（分类行按惯例守在小节末尾）
+    tail = text[heading.start():]
+    category = re.search(r"(?m)^\s*\[\[\s*(?:分类|分類|Category)\s*:", tail)
+    zone_end = heading.start() + (category.start() if category else len(tail))
+    calls = template_family_calls(text, template_name)
+    if not calls:
+        return text, []
+    inside = [item for item in calls
+              if heading.start() <= text.find(item) < zone_end
+              and not _inside_comment(text, text.find(item))]
+    if inside:
+        return text, []          # 已经有调用在正确位置，保持原样（交给 state=exact 分支）
+    moved: List[str] = []
+    for item in sorted(set(calls), key=lambda value: -text.find(value)):
+        start = text.find(item)
+        if start < 0:
+            continue
+        text = text[:start] + text[start + len(item):]
+        moved.append(item)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
+    return text, moved
 
 
 def _drop_commented_family_calls(text: str, template_name: str) -> Tuple[str, List[str]]:

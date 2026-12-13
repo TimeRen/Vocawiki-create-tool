@@ -2642,3 +2642,29 @@ class SingerNameAcrossScriptsTest(unittest.TestCase):
         from utils import vocalist_template as vt
         self.assertFalse(vt._singer_matches(["SF-A2 開発コード miki"], "歌愛ユキ"))
         self.assertFalse(vt._singer_matches(["Lily"], "巡音流歌"))
+
+
+class PlainDisplayTest(unittest.TestCase):
+    """曲名里的排版模板/标签要展开成显示文字（用户 2026-12-13 报的 Template:MAYU）。"""
+
+    def test_coloured_name_becomes_plain_text(self):
+        body = ("{{VOCALOID Songbox\n"
+                "|歌曲名称 = {{lj|{{color|red|夕}}{{color|orange|立}}"
+                "{{color|#FFD700|の}}{{color|green|り}}{{color|blue|ぼ}}"
+                "{{color|purple|ん}}}}\n}}")
+        self.assertEqual(vt.song_fact("雨落如带", body).ja, "夕立のりぼん")
+
+    def test_big_tag_is_stripped(self):
+        body = ("{{VOCALOID Songbox\n"
+                "|歌曲名称 = <big><big>{{lj|小さな蛹は繭の中}}</big></big>"
+                "<br/>小小的蛹身在茧中\n}}")
+        self.assertEqual(vt.song_fact("小小的蛹身在茧中", body).ja, "小さな蛹は繭の中")
+
+    def test_split_alias_chain_keeps_html_tags(self):
+        raw = "<big><big>{{lj|小さな蛹は繭の中}}</big></big>"
+        self.assertEqual(vt._split_alias_chain(raw), raw)
+
+    def test_single_page_main_template_links_its_documentation(self):
+        work = vt.VocalistWork(name="MAYU")
+        text = vt.build_main_template(work)
+        self.assertIn("<noinclude>{{Documentation}}", text)

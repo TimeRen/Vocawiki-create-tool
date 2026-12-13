@@ -1500,15 +1500,27 @@ class InsertTemplateTest(unittest.TestCase):
         self.assertIn("1 个大家族模板", note)
 
     def test_skip_when_already_there(self):
-        for text in ("正文\n{{雄之助}}\n== 注释 ==\n", "正文\n{{雄之助|collapsed}}\n== 注释 ==\n"):
-            new_text, note = pt.insert_template(text, "雄之助")
-            self.assertEqual(new_text, text)
-            self.assertIn("已包含", note)
+        # 已经在注释小节里 → 一个字都不动
+        text = "正文\n\n== 注释 ==\n{{雄之助}}\n<references/>\n"
+        new_text, note = pt.insert_template(text, "雄之助")
+        self.assertEqual(new_text, text)
+        self.assertIn("已包含", note)
+
+    def test_a_template_above_the_heading_is_moved_when_rewriting_is_off(self):
+        # 在标题上方（旧版工具插错的位置）→ 挪进注释小节，参数保留（用户 2026-12-13）
+        text = "正文\n{{雄之助}}\n== 注释 ==\n"
+        new_text, note = pt.insert_template(text, "雄之助")
+        self.assertEqual(new_text, "正文\n\n== 注释 ==\n{{雄之助}}\n")
+        self.assertIn("挪到", note)
+        text = "正文\n{{雄之助|collapsed}}\n== 注释 ==\n"
+        new_text, note = pt.insert_template(text, "雄之助")
+        self.assertEqual(new_text, "正文\n\n== 注释 ==\n{{雄之助|collapsed}}\n")
 
     def test_skip_when_already_there_with_prefix(self):
         text = "正文\n{{雄之助}}\n== 注释 ==\n"
         new_text, note = pt.insert_template(text, "Template:雄之助")
-        self.assertEqual(new_text, text)
+        # 页面里原来写的是 `{{雄之助}}`，挪位置时保留原样（`Template:` 前缀不影响模板识别）
+        self.assertEqual(new_text, "正文\n\n== 注释 ==\n{{雄之助}}\n")
 
     def test_empty_inputs(self):
         self.assertEqual(pt.insert_template("", "X")[0], "")
@@ -1521,10 +1533,10 @@ class InsertTemplateTest(unittest.TestCase):
             new_text, _ = pt.insert_template(text, "P主模板")
             self.assertEqual(new_text,
                              f"正文\n\n{heading}\n<references/>\n{{{{P主模板}}}}\n", heading)
-        # 只有「外部链接」时不算注释小节 → 追加到末尾
+        # 「外部链接」也算注释小节（用户 2026-12-13 报的 翡翠城市）：没有参考文献行时紧跟标题
         text = "正文\n\n== 外部链接 ==\n* x\n"
         new_text, note = pt.insert_template(text, "P主模板")
-        self.assertTrue(new_text.endswith("{{P主模板}}\n"))
+        self.assertEqual(new_text, "正文\n\n== 外部链接 ==\n{{P主模板}}\n* x\n")
 
     def test_real_edits_replay_exactly(self):
         """与用户手改后的四篇（再见天才 / 曾想与你对称 / Last dinner / 虽然是人类。）逐字节一致。
@@ -1758,9 +1770,9 @@ class InsertIntoPagesTest(unittest.TestCase):
             results = pt.insert_into_pages("雄之助", ["时滞记录", "Navy", "不存在"], seen.append)
         self.assertEqual([r["title"] for r in results], ["时滞记录", "Navy", "不存在"])
         self.assertTrue(results[0]["ok"])
-        self.assertEqual(results[1]["count"], 0)                 # 已经有了
+        self.assertEqual(results[1]["count"], 1)                 # 标题上方的旧位置要挪进小节
         self.assertFalse(results[2]["ok"])
-        self.assertEqual(edited, ["时滞记录"])
+        self.assertEqual(edited, ["时滞记录", "Navy"])
         self.assertEqual(len(seen), 3)
 
     def test_insert_into_pages_reports_edit_failure(self):
@@ -2084,3 +2096,40 @@ class RemixSongTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoteSectionPlacementTest(unittest.TestCase):
+    """「外部鏈接」也是注释小节；已有的模板位置不对时要挪进来（用户 2026-12-13 报的 翡翠城市）。"""
+
+    PAGE = ("== 歌词 ==\n"
+            "歌词\n"
+            "== 外部鏈接 ==\n"
+            "<references/>\n"
+            "\n"
+            "[[Category:歌曲]]\n")
+
+    def test_outside_link_heading_counts_as_note_section(self):
+        text, note = pt.insert_template(self.PAGE, "TOKOTOKO", position=pt.POSITION_TOP)
+        head, tail = text.split("== 外部鏈接 ==")
+        self.assertLess(tail.index("<references/>"), tail.index("{{TOKOTOKO}}"),
+                        text)
+        self.assertIn("插到", note)
+
+    def test_a_template_above_the_heading_is_moved_into_the_section(self):
+        page = ("{{TOKOTOKO}}\n\n" + self.PAGE)
+        text, note = pt.insert_template(page, "TOKOTOKO", position=pt.POSITION_TOP)
+        self.assertNotIn("{{TOKOTOKO}}", text.split("== 外部鏈接 ==")[0], text)
+        self.assertIn("挪到参考文献行", note)
+        tail = text.split("== 外部鏈接 ==")[1]
+        self.assertLess(tail.index("<references/>"), tail.index("{{TOKOTOKO}}"))
+
+    def test_a_call_after_the_categories_is_moved_into_the_section(self):
+        page = self.PAGE.rstrip("\n") + "\n{{MAYU|collapsed}}\n"
+        text, note = pt.insert_template(page, "MAYU", call="MAYU|collapsed",
+                                        position=pt.POSITION_AFTER_PRODUCER)
+        self.assertIn("{{MAYU|collapsed}}", text)
+        body = text
+        self.assertLess(body.index("{{MAYU|collapsed}}"), body.index("[[Category:歌曲]]"),
+                        text)
+        self.assertLess(body.index("<references/>"), body.index("{{MAYU|collapsed}}"))
+        self.assertEqual(text.count("{{MAYU|collapsed}}"), 1, text)
