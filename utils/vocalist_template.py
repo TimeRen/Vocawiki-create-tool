@@ -1062,7 +1062,10 @@ def _split_alias_chain(raw: str) -> str:
         if raw.startswith("}}", index):
             depth = max(0, depth - 1)
             continue
-        if char in "/／" and depth == 0:
+        # 只认半角 `/`：站上的别名链写的是 `夜咄ディセイブ/夜咄Deceive/夜谈欺骗`、
+        # `マトリョシカ/Matryoshka`；全角 `／` 是曲名本身的一部分
+        # （`キミノ・・・／SAKURA`，用户 2026-12-13 要求原样输出）。
+        if char == "/" and depth == 0:
             head = raw[:index].strip()
             if head and re.search(r"[\u3041-\u3096\u30a1-\u30fa\u30fc]", head):
                 return head
@@ -1103,14 +1106,22 @@ def _declared_ja(text: str) -> str:
             value = clean_title(match.group(1)).strip()
         if value:
             cleaned.append((value, raw))
-    for value, raw in cleaned:
-        if re.match(r"^\s*\d{1,2}\s*[:：]", value):
-            continue        # 专辑曲目单里的「07:目を奪う話」这种（本页第一首才是歌名）
-        # 明显标了日文（`{{lj|…}}` / `{{ruby|…}}` / `{{lang|ja|…}}`）或带假名的那个才是日文原名
-        if re.search(r"\{\{\s*(?:lj|ruby|ルビ|lang)\s*\|", raw, re.IGNORECASE) \
-                or re.search(r"[\u3040-\u30ff]", value):
+    # 分两轮挑「日文原名」：
+    #   ①**真带假名**的那条（`キミノ・・・／SAKURA`）；
+    #   ②其次是 raw 里明说 `{{lj|…}}` / `{{ruby|…}}` / `{{lang|ja|…}}` 的那条。
+    # 旧代码把两件事混在一个条件里，`{{font|…|你的・・・/SAKURA}}` 里的中点 `・`（U+30FB）
+    # 也算「带假名」，排版模板就被当成日文名写进模板了 —— 用户 2026-12-13 要求输出
+    # `キミノ・・・／SAKURA` 而不是那个排版模板。
+    kana = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u30fc]")
+    candidates = [pair for pair in cleaned
+                  if not re.match(r"^\s*\d{1,2}\s*[:：]", pair[0])]
+    for value, _raw in candidates:
+        if kana.search(value):
             return value
-    return cleaned[0][0] if cleaned else ""
+    for value, raw in candidates:
+        if re.search(r"\{\{\s*(?:lj|ruby|ルビ|lang)\s*\|", raw, re.IGNORECASE):
+            return value
+    return candidates[0][0] if candidates else ""
 
 
 def _dates_from_songbox(body: str) -> List[str]:
@@ -3484,15 +3495,19 @@ def build_doc(work: VocalistWork) -> str:
     raw_doc = _unchanged_doc(work)
     if raw_doc:
         return raw_doc
+    if not work.split and str(work.existing_doc or "").strip():
+        # 单页模板的文档页可能是人手写的（例如用户自己写的 `Template:Lily/doc`），不覆盖
+        return str(work.existing_doc)
     lines: List[str] = [
-        f"* 本模板收录[[{work.name}]]演唱的歌曲，曲子多，按投稿年份拆成子页。",
+        (f"* 本模板收录[[{work.name}]]演唱的歌曲，曲子多，按投稿年份拆成子页。"
+         if work.split else f"* 本模板收录[[{work.name}]]演唱的歌曲。"),
         "* 传说曲 / 殿堂曲等各栏按投稿时间排序，「其他」栏按收录顺序排。",
         "* 添加'''殿堂'''级歌曲时用 <code><nowiki><!-- 注释 --></nowiki></code> 标注投稿时间。",
         "* 翻唱曲目加「<nowiki>*</nowiki>」号。",
     ]
     if work.subpages_only:
         lines.append("* 子页由工具生成；主模板未动，各年份子页需要自己挂到主模板上。")
-    years = work.years()
+    years = work.years() if work.split else []
     if years:
         lines.append("* 各年份子页（点「编辑」可直接改）：")
         lines.append("<div>")
@@ -3732,6 +3747,9 @@ def page_specs(work: VocalistWork) -> List[dict]:
     维基上没有的话提交时一并建（内容照站上 `Category:歌爱雪模板` 那几页）；
     已经有了就**不碰**（`VocalistTemplateApi` 提交前会核一下）。
 
+    单页模板（`split=False`）也带一张文档页：主模板里的 `{{Documentation}}` 需要有地方指
+    （用户 2026-12-13 报 `Template:Lily` 只生成了主模板、没生成 `/doc`）。
+
     `work.subpages_only`（**只新建年份子页、不动既有主模板**，用户 2026-09-30）时
     只出年份子页（与分类页）：既有主模板（例如 `Template:初音未来` 那种手写大导航框）保持原样，
     文档页也不动（它可能已经有自己的内容）。
@@ -3750,6 +3768,11 @@ def page_specs(work: VocalistWork) -> List[dict]:
         if specs and not work.subpages_only:
             specs.append({"name": f"{TEMPLATE_PREFIX}{work.name}/doc",
                           "text": build_doc(work), "kind": "doc", "note": "模板文档"})
+    elif not work.subpages_only:
+        # 单页（不分年份）模板也要文档页：主模板里写着 `{{Documentation}}`，没有 doc 页
+        # 那一行就是红链 —— 用户 2026-12-13 报 `Template:Lily` 没自动建文档。
+        specs.append({"name": f"{TEMPLATE_PREFIX}{work.name}/doc",
+                      "text": build_doc(work), "kind": "doc", "note": "模板文档"})
     if work.subpages_only:
         return _with_files(work, specs)
     specs.append({"name": work.template_title, "text": build_main_template(work),

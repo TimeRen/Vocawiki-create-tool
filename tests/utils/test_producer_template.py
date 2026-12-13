@@ -1187,6 +1187,24 @@ class InsertTemplateTest(unittest.TestCase):
                          "正文\n\n== 注释与外部链接 ==\n<references/>\n{{Ruliea}}\n{{szri}}\n")
         self.assertIn("<references/> 后面", note)
 
+    def test_a_commented_call_is_not_treated_as_the_template(self):
+        """条目「“Ma”生存 - 活下来的是谁？」修订 298503：注释里那句 `{{Lily}}` 不算「已有」。
+
+        原来的 `template_state()` 只认「页面里出现过这个模板」，把注释里的 `{{Lily}}` 改写成了
+        `{{Lily|collapsed}}` —— 页面上照样看不见，用户只能手工把它挪到注释外面。
+        """
+        text = ("正文\n\n{{巡音流歌/2016}}\n{{猫村伊吕波}}\n"
+                "<!--{{miki}}\n{{Lily}}-->\n[[分类:巡音流歌歌曲]]\n")
+        new_text, note = pt.insert_template(text, "Lily", call="{{Lily|collapsed}}", rewrite=True)
+        index = new_text.find("{{Lily|collapsed}}")
+        self.assertGreaterEqual(index, 0)
+        # 插进去的那句在注释外面（看得见）
+        self.assertFalse(pt._inside_comment(new_text, index))
+        # 注释里那句旧的删掉了，注释里别的模板（{{miki}}）不动
+        self.assertNotIn("<!--{{Lily", new_text)
+        self.assertIn("{{miki}}", new_text)
+        self.assertIn("删掉注释里旧的", note)
+
     def test_reflist_line_counts_as_the_references_line(self):
         """条目「耻」修订 295110：那篇写的是 `{{reflist}}`，模板要插在它**后面**。
 

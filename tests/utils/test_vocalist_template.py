@@ -1796,13 +1796,12 @@ class TemplateSongNameTest(unittest.TestCase):
             "|nnd_id = nm11873770\n}}\n")
 
     def test_a_slash_inside_a_template_is_not_an_alias_separator(self):
-        self.assertEqual(self.NAME, vt._declared_ja(self.PAGE))
-        self.assertEqual(self.NAME, vt._declared_ja(self.PAGE))     # 幂等
+        # 模板内部的斜杠不能被当成别名分隔符（否则 `{{font|…}}` 会被切掉右花括号）
+        self.assertEqual(self.NAME, vt._split_alias_chain(self.NAME))
+        self.assertEqual(self.NAME, vt._split_alias_chain(self.NAME))     # 幂等
 
     def test_the_template_name_stays_balanced(self):
-        ja = vt.song_fact("你的.../SAKURA", self.PAGE).ja
-        self.assertEqual(self.NAME, ja)
-        self.assertEqual(ja.count("{{"), ja.count("}}"))
+        self.assertEqual(self.NAME.count("{{"), self.NAME.count("}}"))
 
     def test_bare_link_keeps_the_balanced_template(self):
         song = vt.VocalistSong(title="你的.../SAKURA", ja=self.NAME)
@@ -1814,6 +1813,60 @@ class TemplateSongNameTest(unittest.TestCase):
         song = vt.VocalistSong(title="你的.../SAKURA", ja=broken)
         self.assertNotIn("{{", song.bare_link)
         self.assertIn("你的・・・", song.bare_link)
+
+
+class LyricalTemplateNameTest(unittest.TestCase):
+    """排版模板不是歌名（用户 2026-12-13 的第二项要求）。
+
+    `歌姬模板_Lily` 里那首歌的页面同时写了 `{{标题替换|{{font|…|你的・・・/SAKURA}}}}` 和
+    `|歌曲名称 = {{lj|キミノ・・・／SAKURA}}`。工具应该输出日文原名
+    `キミノ・・・／SAKURA`，而不是排版模板 —— 模板里塞 `{{font|…}}` 既不好看也容易再被切坏。
+    """
+
+    def test_the_kana_name_wins_over_the_layout_template(self):
+        self.assertEqual("キミノ・・・／SAKURA", vt._declared_ja(TemplateSongNameTest.PAGE))
+
+    def test_song_fact_uses_the_kana_name(self):
+        fact = vt.song_fact("你的.../SAKURA", TemplateSongNameTest.PAGE)
+        self.assertEqual("キミノ・・・／SAKURA", fact.ja)
+
+    def test_a_full_width_slash_is_part_of_the_title(self):
+        """别名链只认半角 `/`；全角 `／` 是歌名本身（`キミノ・・・／SAKURA`）。"""
+        self.assertEqual("キミノ・・・／SAKURA", vt._split_alias_chain("キミノ・・・／SAKURA"))
+
+    def test_bare_link_shows_the_kana_name(self):
+        fact = vt.song_fact("你的.../SAKURA", TemplateSongNameTest.PAGE)
+        song = vt.VocalistSong(title="你的.../SAKURA", ja=fact.ja)
+        self.assertEqual("[[你的.../SAKURA|キミノ・・・／SAKURA]]", song.bare_link)
+
+
+class SinglePageDocTest(unittest.TestCase):
+    """不分年份的单页模板也要生成 `/doc`（用户 2026-12-13 报 `Template:Lily` 没文档）。"""
+
+    def _work(self) -> vt.VocalistWork:
+        return vt.VocalistWork(name="Lily", engine="VOCALOID", songs=[
+            vt.VocalistSong(title="歌A", ja="歌A", year="2019", date="2019-03-12",
+                            places=[("传说曲", "YouTube")])])
+
+    def test_the_specs_include_a_doc_page(self):
+        work = self._work()
+        with mock.patch.object(vt, "get_output_path", return_value=Path("/tmp/out")):
+            specs = vt.page_specs(work)
+        self.assertEqual(["Template:Lily/doc", "Template:Lily"],
+                         [spec["name"] for spec in specs])
+        self.assertEqual({"doc", "main"}, {spec["kind"] for spec in specs})
+        self.assertEqual("歌姬模板_Lily_doc.wikitext", specs[0]["file"].name)
+
+    def test_the_doc_wording_has_no_year_subpages(self):
+        doc = vt.build_doc(self._work())
+        self.assertIn("本模板收录[[Lily]]演唱的歌曲。", doc)
+        self.assertNotIn("按投稿年份拆成子页", doc)
+        self.assertNotIn("各年份子页", doc)
+
+    def test_a_hand_written_doc_is_kept(self):
+        work = self._work()
+        work.existing_doc = "* 人手写的文档\n"
+        self.assertEqual("* 人手写的文档\n", vt.build_doc(work))
 
 
 class LfWriteTest(unittest.TestCase):

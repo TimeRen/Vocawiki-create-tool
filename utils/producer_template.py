@@ -2211,6 +2211,17 @@ def template_family_calls(text: str, template_name: str) -> List[str]:
     return [match.group(0) for match in _call_pattern(name).finditer(text)]
 
 
+def _visible_family_calls(text: str, template_name: str) -> List[str]:
+    """同族调用里**没被 `<!-- -->` 注掉**的那些。
+
+    用户 2026-12-13 拿「“Ma”生存 - 活下来的是谁？」的修订（revid 298503）报的：条目末尾是
+    `<!--{{miki}}\n{{Lily}}-->`，工具把注释里那句改写成了 `{{Lily|collapsed}}` —— 页面上照样
+    看不见，用户只好手工把它挪到注释外面。
+    """
+    return [item for item in template_family_calls(text, template_name)
+            if not _inside_comment(text, text.find(item))]
+
+
 def _rewritable_call(call: str) -> bool:
     """这个已有调用能不能直接改写成目标写法：没有参数，或参数只有 `collapsed` / `nocate=1`。
 
@@ -2253,8 +2264,11 @@ def template_state(text: str, template_name: str, call="") -> Tuple[str, List[st
     * `other`：带着别的参数（页面上特意写的）→ 不碰。
     """
     found = template_family_calls(text, template_name)
-    if not found:
-        return "missing", []
+    visible = _visible_family_calls(text, template_name)
+    if not visible:
+        # 只有被注释掉的旧调用 → 当作「还没有」：插一条看得见的进去（注释里那句另外清掉）
+        return "missing", found
+    found = visible
     wanted = _wanted_calls(call) or [_bare_name(template_name)]
     if all(any(_same_call(item, f"{{{{{one}}}}}") for item in found) for one in wanted):
         return "exact", found
@@ -2509,7 +2523,7 @@ def _insert_template(text: str, template_name: str, call: str = "",
     name = str(template_name or "").strip()
     if not name or not text:
         return text, ""
-    if contains_template(text, name):
+    if _visible_family_calls(text, name):
         return text, f"已包含 {{{{ {name} }}}}，未改动"
     # `call` 可以是一串（跨年的歌要写 `{{歌爱雪/2023}}` + `{{歌爱雪/2026}}` 两行）
     wanted = _wanted_calls(call) or [name]
@@ -2662,13 +2676,21 @@ def insert_template(text: str, template_name: str, call="", position: str = POSI
         # 所以要先用 `template_state()` 看一遍：已经是目标写法就原样返回（否则会重复插一份）。
         state, _found = template_state(text, template_name, wanted)
         if state == "exact":
-            return text, f"已包含 {_calls_note(wanted)}，未改动"
+            text, dropped = _drop_commented_family_calls(text, template_name)
+            note = f"已包含 {_calls_note(wanted)}，未改动"
+            if dropped:
+                note += "；并删掉注释里旧的 " + "、".join(dropped)
+            return text, note
         if state == "rewritable":
             replaced, note = rewrite_template_call(text, template_name, wanted)
             if replaced is not None:
                 text = replaced
     if not note:
         text, note = _insert_template(text, template_name, wanted, position)
+    # 改写路径也会有「注释里还留着旧调用」的情况，统一清一遍（注释里那句改写它没意义）
+    text, dropped = _drop_commented_family_calls(text, template_name)
+    if dropped:
+        note += "；并删掉注释里旧的 " + "、".join(dropped)
     if not drop_category or text == original:
         return text, note
     stripped, removed = drop_category_line(text, drop_category)
@@ -2713,6 +2735,25 @@ def remove_template_from_pages(template_name: str, titles: Sequence[str],
         if progress is not None:
             progress(result)
     return results
+
+
+def _drop_commented_family_calls(text: str, template_name: str) -> Tuple[str, List[str]]:
+    """删掉被 `<!-- -->` 注掉的同族旧调用（页面上看不见，留着只会混淆）。
+
+    只删「参数可改写」的那些（`{{Lily}}` / `{{Lily|collapsed}}`），带别的参数的碰都不碰。
+    """
+    dropped: List[str] = []
+    for item in dict.fromkeys(template_family_calls(text, template_name)):
+        start = text.find(item)
+        if start < 0 or not _inside_comment(text, start) or not _rewritable_call(item):
+            continue
+        text = text[:start] + text[start + len(item):]
+        dropped.append(item)
+    if dropped:
+        text = "\n".join(line for line in text.split("\n")
+                         if not re.fullmatch(r"[ \t]*<!--\s*-->[ \t]*", line))
+        text = re.sub(r"\n{3,}", "\n\n", text)
+    return text, dropped
 
 
 def insert_into_pages(template_name: str, titles: Sequence[str],
