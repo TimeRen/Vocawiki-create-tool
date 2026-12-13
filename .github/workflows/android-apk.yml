@@ -170,6 +170,21 @@ jobs:
           # interpreters accept before spending 10 minutes in the NDK.
           python -m compileall -q mobile main.py config models utils i18n
 
+      - name: Pre-download freetype
+        # savannah.gnu.org 偶发 502/504（2026-12-13 三次构建都卡在同一个下载上），
+        # 从 SourceForge 镜像先放好同一个发行包；p4a 看到 tarball 与 .mark 就不再去下载。
+        run: |
+          set -e
+          PKG=mobile/.buildozer/android/platform/build-arm64-v8a/packages/freetype
+          mkdir -p "$PKG"
+          if [ ! -s "$PKG/freetype-2.10.1.tar.gz" ]; then
+            curl -fL --retry 6 --retry-delay 5 --connect-timeout 20 \
+              -o "$PKG/freetype-2.10.1.tar.gz" \
+              https://downloads.sourceforge.net/project/freetype/freetype2/2.10.1/freetype-2.10.1.tar.gz
+          fi
+          touch "$PKG/.mark-freetype-2.10.1.tar.gz"
+          ls -l "$PKG"
+
       - name: Build debug APK
         run: |
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
