@@ -491,7 +491,7 @@ class VocalistTemplateApi:
         path = Path(spec["file"])
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(self._texts[index], encoding="utf-8")
+            path.write_text(self._texts[index], encoding="utf-8", newline="\n")
             return True
         except OSError as e:
             logging.error("无法写回模板文件%s：%s", path, e)

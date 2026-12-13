@@ -359,6 +359,23 @@ class SongFact:
         return match.group(1) if match else ""
 
 
+def _balanced_name(name: str) -> str:
+    """曲名里的花括号是否配平；不配平时退成纯文字，别让一个名字毁掉整张 Navbox。
+
+    实测（用户 2026-12-13 报的 `歌姬模板_Lily`）：`_declared_ja()` 旧版把
+    `{{font|…|你的・・・/SAKURA}}` 截成 `{{font|…|你的・・・`，写进模板后 `{{Navbox` 匹配不上，
+    整张模板在站上变成纯文本。修好解析后这里再加一道兜底：真有不配平的名字，
+    去掉模板调用只留文字（宁可再生一次，也不让整页崩）。
+    """
+    text = str(name or "")
+    if text.count("{{") == text.count("}}"):
+        return text
+    logging.warning("曲名花括号不配平，已去掉模板写法：%s", text)
+    plain = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    plain = re.sub(r"[{}]", "", plain).strip()
+    return plain
+
+
 @dataclass
 class VocalistSong:
     """要写进模板的一首歌。
@@ -461,7 +478,7 @@ class VocalistSong:
 
         ⚠️ 生成模板时用的是 `bare_link` —— `{{lj|}}` 由 `_songs_line()` 包在**整格外面**。
         """
-        title, ja = str(self.title or "").strip(), str(self.ja or "").strip()
+        title, ja = str(self.title or "").strip(), _balanced_name(self.ja).strip()
         if self.anchor and "#" not in title:
             title = f"{title}#{self.anchor}"
         if self.unlinked or not title:
@@ -479,7 +496,7 @@ class VocalistSong:
         `Template:IA/2022` 276367 版），所以 `{{lj}}` 只包整格、不逐项套
         （用户 2026-10-28 拿 `Template:IA/2022` 的 276359 → 276367 那笔指出）。
         """
-        title, ja = str(self.title or "").strip(), str(self.ja or "").strip()
+        title, ja = str(self.title or "").strip(), _balanced_name(self.ja).strip()
         if self.anchor and "#" not in title:
             title = f"{title}#{self.anchor}"
         if self.unlinked or not title:
@@ -1028,6 +1045,31 @@ def honor_engines(text: str) -> Tuple[str, ...]:
     return tuple(names)
 
 
+def _split_alias_chain(raw: str) -> str:
+    """把「日文名/别名/中文名」这种别名链截到第一段（只切**最外层**的 `/`）。
+
+    ⚠️ 不能直接 `re.split(r"[/／]", raw)`：曲名里可能带模板（实测
+    `你的.../SAKURA` 的标题替换是 `{{font|color=#FFF|css={{文字描边|2=1.5}}|你的・・・/SAKURA}}`），
+    斜杠在 `{{font|…}}` 的参数里；直接切会把模板切成 `{{font|…|你的・・・`（少两个花括号），
+    写进 Navbox 后整张模板都不渲染（用户 2026-12-13 报的 `歌姬模板_Lily`）。
+    所以只认**花括号深度 0** 的斜杠。
+    """
+    depth = 0
+    for index, char in enumerate(raw):
+        if raw.startswith("{{", index):
+            depth += 1
+            continue
+        if raw.startswith("}}", index):
+            depth = max(0, depth - 1)
+            continue
+        if char in "/／" and depth == 0:
+            head = raw[:index].strip()
+            if head and re.search(r"[\u3041-\u3096\u30a1-\u30fa\u30fc]", head):
+                return head
+            return raw
+    return raw
+
+
 def _declared_ja(text: str) -> str:
     """条目自己声明的日文名（`{{标题替换|…}}` / 信息框 `|歌曲名称 = {{lj|…}}`）。
 
@@ -1047,9 +1089,7 @@ def _declared_ja(text: str) -> str:
         # ⚠️ 先把**尾部的括号别名**摘掉再截 `/`：`{{lj|如月アテンション}}(如月Attention/如月专注)`
         # 里的那个斜杠在括号里，先截就会把名字切成 `{{lj|如月アテンション}}(如月Attention`。
         raw = re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", raw).strip()
-        parts = re.split(r"[/／]", raw, maxsplit=1)
-        if len(parts) > 1 and parts[0].strip() and re.search(r"[\u3040-\u30ff]", parts[0]):
-            raw = parts[0]
+        raw = _split_alias_chain(raw)
         # 名字后面挂的括号别名（`(如月Attention/如月专注)`）先去掉，再交给 `clean_title()`
         # —— 它只认「整串就是 `{{lj|…}}`」的那种写法（实测 `如月专注`）。
         value = re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", raw).strip()
@@ -3743,7 +3783,7 @@ def write_pages(specs: Sequence[dict]) -> None:
         path = Path(spec["file"])
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(spec.get("text") or "", encoding="utf-8")
+            path.write_text(spec.get("text") or "", encoding="utf-8", newline="\n")
         except OSError as error:
             logging.error("写入%s失败：%s", path, error)
             raise

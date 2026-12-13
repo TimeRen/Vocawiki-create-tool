@@ -1781,6 +1781,51 @@ class SongNameCleaningTest(unittest.TestCase):
         self.assertEqual("塵塵呪詛", vt._declared_ja(page))
 
 
+class TemplateSongNameTest(unittest.TestCase):
+    """曲名里带模板时，别名链不能把模板切坏（用户 2026-12-13 的 `歌姬模板_Lily`）。
+
+    那首曲子的页面写的是 `{{标题替换|{{font|…|你的・・・/SAKURA}}}}`：斜杠在模板参数里，
+    旧代码按 `/` 切别名链，切出 `{{font|…|你的・・・`（少两个右花括号），写进 Navbox 后
+    整张模板在站上变成纯文本、还冒出 `<ol><li>FBF9F0</li></ol>`。
+    """
+
+    NAME = "{{font|color=#FFF|css={{文字描边|2=1.5}}|你的・・・/SAKURA}}"
+    PAGE = ("{{标题替换|" + NAME + "}}\n"
+            "{{VOCALOID Songbox\n|演唱 = [[Lily]]\n"
+            "|歌曲名称 = {{lj|キミノ・・・／SAKURA}}<br>你的・・・/SAKURA\n"
+            "|nnd_id = nm11873770\n}}\n")
+
+    def test_a_slash_inside_a_template_is_not_an_alias_separator(self):
+        self.assertEqual(self.NAME, vt._declared_ja(self.PAGE))
+        self.assertEqual(self.NAME, vt._declared_ja(self.PAGE))     # 幂等
+
+    def test_the_template_name_stays_balanced(self):
+        ja = vt.song_fact("你的.../SAKURA", self.PAGE).ja
+        self.assertEqual(self.NAME, ja)
+        self.assertEqual(ja.count("{{"), ja.count("}}"))
+
+    def test_bare_link_keeps_the_balanced_template(self):
+        song = vt.VocalistSong(title="你的.../SAKURA", ja=self.NAME)
+        self.assertEqual(f"[[你的.../SAKURA|{self.NAME}]]", song.bare_link)
+        self.assertTrue(song.bare_link.startswith("[[你的.../SAKURA|{{font|"))
+
+    def test_an_unbalanced_name_falls_back_to_plain_text(self):
+        broken = self.NAME[:-2]                      # 模拟旧 bug 截断出来的样子
+        song = vt.VocalistSong(title="你的.../SAKURA", ja=broken)
+        self.assertNotIn("{{", song.bare_link)
+        self.assertIn("你的・・・", song.bare_link)
+
+
+class LfWriteTest(unittest.TestCase):
+    """wikitext 文件统一写 LF（Windows 上默认 `\\n` 会被写成 CRLF）。"""
+
+    def test_pages_are_written_with_lf(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.wikitext"
+            vt.write_pages([{"file": path, "text": "{{Navbox\n|group1 = 歌曲\n}}"}])
+            self.assertNotIn(b"\r\n", path.read_bytes())
+
+
 # ============================================================ 继承
 
 class InheritTest(unittest.TestCase):
