@@ -2326,6 +2326,14 @@ class EffectiveStylesTest(unittest.TestCase):
 # ============================================================ 抓全流程
 
 class PrepareWorkTest(unittest.TestCase):
+    def setUp(self):
+        # 分类缓存是全局的：测试里 mock 出来的假分类不能写进真正的 output/category_cache.json
+        vt._category_cache = {}
+        self.addCleanup(setattr, vt, "_category_cache", None)
+        patcher = mock.patch.object(vt, "_category_cache_path", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_prepare_work_end_to_end(self):
         entries = [vt.HallEntry("强风大背头", "強風オールバック", vt.RANK_LEGEND, "niconico",
                                 "2023", page="VOCALOID传说曲/2023年投稿")]
@@ -2343,16 +2351,36 @@ class PrepareWorkTest(unittest.TestCase):
         self.assertIn("2 首曲子", work.summary)
         self.assertEqual("殿堂页：VOCALOID传说曲/2023年投稿", work.songs[0].source)
 
+    def test_a_redirected_name_follows_to_the_canonical_category(self):
+        """`miki` 是重定向时也跟着走（用户 2026-12-13 报 miki 生成不了：分类跟着条目名走）。"""
+        def members(title, _limit=0, _progress=None, **kwargs):
+            return [] if title.startswith("Category:miki歌曲") else ["A", "B"]
+        with mock.patch.object(vt.wiki_api, "category_members", side_effect=members), \
+                mock.patch.object(vt, "resolve_vocalist_redirect",
+                                  return_value="SF-A2开发代号miki"), \
+                mock.patch.object(vt.wiki_api, "fetch_page_facts",
+                                  return_value={"ok": True, "exists": True}), \
+                mock.patch.object(vt, "fetch_halls", return_value=([], [])), \
+                mock.patch.object(vt, "fetch_song_facts", return_value={}):
+            work = vt.prepare_work("miki", vocadb=False)
+        self.assertEqual("SF-A2开发代号miki", work.name)
+        self.assertEqual(2, len(work.songs))
+
     def test_empty_category_that_does_not_exist(self):
         with mock.patch.object(vt.wiki_api, "category_members", return_value=[]), \
+                mock.patch.object(vt, "resolve_vocalist_redirect", return_value=""), \
+                mock.patch.object(vt.wiki_api, "search_categories",
+                                  return_value=["SF-A2开发代号miki歌曲"]), \
                 mock.patch.object(vt.wiki_api, "fetch_page_facts",
                                   return_value={"ok": True, "exists": False}):
             with self.assertRaises(ValueError) as raised:
                 vt.prepare_work("不存在的歌姬")
         self.assertIn("没有分类", str(raised.exception))
+        self.assertIn("相近的分类有", str(raised.exception))
 
     def test_empty_category_that_exists(self):
         with mock.patch.object(vt.wiki_api, "category_members", return_value=[]), \
+                mock.patch.object(vt, "resolve_vocalist_redirect", return_value=""), \
                 mock.patch.object(vt.wiki_api, "fetch_page_facts",
                                   return_value={"ok": True, "exists": True}):
             with self.assertRaises(ValueError) as raised:
@@ -2600,3 +2628,17 @@ class PlaceYearGroupingTest(unittest.TestCase):
         self.assertIn("|group1 = 2019年", text)
         self.assertNotIn("2012年", text)
 
+
+
+class SingerNameAcrossScriptsTest(unittest.TestCase):
+    """`|演唱 =` 里写的是日文名、模板歌姬是中文条目名时也要认出来。"""
+
+    def test_a_name_that_differs_only_in_cjk_characters_counts(self):
+        from utils import vocalist_template as vt
+        self.assertTrue(vt._singer_matches(["SF-A2 開発コード miki"], "SF-A2开发代号miki"))
+        self.assertTrue(vt._singer_matches(["SF-A2 miki"], "SF-A2开发代号miki"))
+
+    def test_two_different_latin_names_do_not_count(self):
+        from utils import vocalist_template as vt
+        self.assertFalse(vt._singer_matches(["SF-A2 開発コード miki"], "歌愛ユキ"))
+        self.assertFalse(vt._singer_matches(["Lily"], "巡音流歌"))

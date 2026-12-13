@@ -530,6 +530,11 @@ def generate_vocalist_template() -> Optional[Path]:
         ui.status("已取消生成歌姬模板")
         logging.info("已取消生成歌姬模板")
         return None
+    resolved = vt.resolve_vocalist_redirect(name) if not is_empty(name) else ""
+    if resolved and resolved != name:
+        logging.info("「%s」是重定向，按条目「%s」生成歌姬模板", name, resolved)
+        ui.status(f"「{name}」是重定向，按条目「{resolved}」生成…")
+        name = resolved
     bare = bare_template_name(name)
     exists = bool(wiki_api.fetch_page_facts(f"{TEMPLATE_NAMESPACE}{bare}").get("exists"))
     layout = ask_layout(bare, exists)

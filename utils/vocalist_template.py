@@ -932,6 +932,15 @@ def _singer_matches(singers: Sequence[str], wanted: str) -> bool:
     for name in singers:
         if name == wanted or vocaloid_names.get(name, "") == wanted:
             return True
+    # 中日文写法对不上、拉丁部分一样的也算（`SF-A2开发代号miki` = `SF-A2 開発コード miki`，
+    # 用户 2026-12-13 报 miki 的红链殿堂曲一首都没补）
+    wanted_signature = vocadb.latin_signature(wanted)
+    if len(wanted_signature) >= 4:
+        for name in singers:
+            signature = vocadb.latin_signature(name)
+            if len(signature) >= 4 and (signature == wanted_signature
+                                        or signature in wanted_signature):
+                return True
     return False
 
 
@@ -2079,6 +2088,25 @@ def _flag_song(song: VocalistSong, fact: Optional[SongFact]) -> None:
 
 # ============================================================ 抓全流程
 
+_REDIRECT_CACHE: Dict[str, str] = {}
+
+
+def resolve_vocalist_redirect(name: str) -> str:
+    """歌姬名是重定向时返回条目真名（`miki` → `SF-A2开发代号miki`），否则返回空串。"""
+    value = str(name or "").strip()
+    if not value:
+        return ""
+    if value in _REDIRECT_CACHE:
+        return _REDIRECT_CACHE[value]
+    try:
+        target = wiki_api.redirect_target(value) or ""
+    except Exception as e:                      # noqa: BLE001 - 解析不了就当不是重定向
+        logging.warning("跟着「%s」的重定向走了一步，失败了：%s", value, e)
+        return ""
+    _REDIRECT_CACHE[value] = target
+    return target
+
+
 def prepare_work(name: str, split: bool = False, progress=None,
                  max_songs: int = MAX_SONGS, subpages_only: bool = False,
                  other_years: bool = False, vocadb: bool = True) -> VocalistWork:
@@ -2100,12 +2128,48 @@ def prepare_work(name: str, split: bool = False, progress=None,
     if not titles:
         # 空表可能是「分类真的没有」也可能是「这一趟请求失败了」（Cloudflare / 代理抖动）
         facts = wiki_api.fetch_page_facts(category)
-        if facts.get("ok") and not facts.get("exists"):
-            raise ValueError(f"维基上没有分类「{category}」——歌姬名写对了吗？"
-                             "（要写条目名，例如 歌爱雪 / 重音Teto）")
         if facts.get("ok"):
+            # 用户可能填的是常用名/重定向名（`miki` → 条目 `SF-A2开发代号miki`）：
+            # 分类名跟着条目名走，所以跟着重定向再试一次（用户 2026-12-13 报「miki 生成不了」）。
+            target = resolve_vocalist_redirect(name)
+            if target and target != name:
+                logging.info("「%s」是重定向，按条目「%s」重新读分类", name, target)
+                if progress is not None:
+                    progress(f"「{name}」是重定向，改成按条目「{target}」读 …")
+                name = target
+                work.name = name
+                work.engine = get_engine(name)
+                category = f"Category:{name}歌曲"
+                titles = fetch_category_titles(category, max_songs + 1, progress)
+        if not titles and facts.get("ok") and not facts.get("exists"):
+            hint = ""
+            near: List[str] = []
+            tokens = [token for token in name.split() if token]
+            terms = [f"{name}歌曲"]
+            if len(tokens) > 1:
+                # 用户把条目的几个词写错/写反时，整串搜不到；拿首尾单词再试一次
+                # （实测 `SF-A2 开発コードmiki` → 用 `miki歌曲` 能搜到
+                # `SF-A2开发代号miki歌曲`）
+                terms += [f"{tokens[-1]}歌曲", f"{tokens[0]}歌曲"]
+            for term in dict.fromkeys(terms):
+                try:
+                    found = wiki_api.search_categories(term, 5)
+                except Exception:              # noqa: BLE001 - 提示失败不影响报错
+                    found = []
+                for candidate in found:
+                    if candidate != f"{name}歌曲" and candidate not in near:
+                        near.append(candidate)
+                if near:
+                    break
+            if near:
+                hint = "；相近的分类有：" + "、".join(f"Category:{c}" for c in near[:3])
+            raise ValueError(f"维基上没有分类「{category}」——歌姬名写对了吗？"
+                             "（要写条目名或重定向名，例如 歌爱雪 / 重音Teto；"
+                             "像miki这种常用名也会自动跟着重定向走）" + hint)
+        if not titles and facts.get("ok"):
             raise ValueError(f"分类「{category}」是空的：这个歌姬还没有歌曲条目")
-        raise ValueError(f"读取分类「{category}」失败（网络 / 站点抖动），过一会儿再试")
+        if not titles:
+            raise ValueError(f"读取分类「{category}」失败（网络 / 站点抖动），过一会儿再试")
     if len(titles) > max_songs:
         raise ValueError(f"分类「{category}」里有{len(titles)}首以上的曲子，"
                          f"超过上限{max_songs} —— 这个歌姬怕不是被当成了整个系列"

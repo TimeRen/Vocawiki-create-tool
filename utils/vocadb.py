@@ -742,6 +742,29 @@ ARTIST_SONG_BATCH = 100
 _ARTIST_BUCKET = "artists"
 
 
+_LATIN_TOKEN_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z\-]*")
+_VOICE_TYPES = frozenset(VOICE_ARTIST_TYPES)
+
+
+def latin_signature(text) -> str:
+    """名字里的拉丁字母/数字（小写、去符号），用来跨中日文写法认人。
+
+    VocaDB 上叫 `SF-A2 開発コード miki`，站上条目叫「SF-A2开发代号miki」——
+    「开発/開発/开发代号」这些字谁跟谁都不一样，但拉丁部分 `SF-A2`、`miki` 是一样的。
+    """
+    return re.sub(r"[^0-9a-z]", "", str(text or "").lower())
+
+
+def _latin_tokens(text) -> List[str]:
+    """名字里长度 ≥3 的拉丁词（`SF-A2开发代号miki` → `['SF-A2', 'miki']`）。"""
+    tokens = []
+    for token in _LATIN_TOKEN_RE.findall(str(text or "")):
+        signature = latin_signature(token)
+        if len(signature) >= 3 and signature not in [latin_signature(value) for value in tokens]:
+            tokens.append(token)
+    return tokens
+
+
 def find_artist(candidates) -> Optional[dict]:
     """按名字在 VocaDB 上找艺术家（歌姬 / P主）→ `{'id','name','aliases','type'}`。
 
@@ -814,7 +837,62 @@ def find_artist(candidates) -> Optional[dict]:
         _load_cache()[_ARTIST_BUCKET][cache_key] = {"at": time.time(), "value": found}
         _save_cache()
         return found
-    return None
+
+    # 最后一条路：中日文写法对不上、但拉丁部分一样（用户 2026-12-13 报 miki：
+    # 站上「SF-A2开发代号miki」，VocaDB「SF-A2 開発コード miki」，精确名与别名全不相等，
+    # 于是 miki 的红链曲一首都没补）。按拉丁签名认人，只认「唱的人」，避免同名 P主 带偏。
+    found = _find_artist_by_latin(wanted, items_of)
+    if found:
+        _load_cache()[_ARTIST_BUCKET][cache_key] = {"at": time.time(), "value": found}
+        _save_cache()
+    return found
+
+
+def _find_artist_by_latin(wanted: List[str], items_of) -> Optional[dict]:
+    """拉丁部分对得上就算命中（`SF-A2开发代号miki` ↔ `SF-A2 開発コード miki`）。"""
+    signatures = []
+    for name in wanted:
+        signature = latin_signature(name)
+        if len(signature) >= 4 and signature not in signatures:
+            signatures.append(signature)
+    if not signatures:
+        return None
+    queries = []
+    for name in wanted:
+        queries.extend(_latin_tokens(name))
+    queries = [query for query in dict.fromkeys(queries) if query][:4]
+    items = []
+    for query in queries:
+        try:
+            items.extend(items_of(query, "Auto"))
+        except VocadbBlocked:
+            raise
+        except Exception as e:              # noqa: BLE001 - 这条路走不通就放弃
+            logging.warning("在VocaDB上用「%s」找艺术家失败：%s", query, e)
+            continue
+    best = None
+    for item in items:
+        if not item.get("id") or str(item.get("artistType") or "") not in _VOICE_TYPES:
+            continue
+        names = [str(item.get("name") or "")] + list(parse_additional_names(item.get("additionalNames")))
+        for name in names:
+            signature = latin_signature(name)
+            if not signature:
+                continue
+            if any(one == signature or (len(one) >= 6 and one in signature) for one in signatures):
+                item = dict(item)
+                item["_latin"] = signature
+                best = item
+                break
+        if best:
+            break
+    if not best:
+        return None
+    aliases = parse_additional_names(best.get("additionalNames"))
+    logging.info("VocaDB上按拉丁写法认出「%s」是artist %s（%s）",
+                 " / ".join(wanted), best.get("id"), best.get("name"))
+    return {"id": best.get("id"), "name": str(best.get("name") or wanted[0]).strip(),
+            "aliases": aliases, "type": str(best.get("artistType") or "")}
 
 
 def _artist_song(item: dict) -> dict:

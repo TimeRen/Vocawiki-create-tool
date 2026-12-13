@@ -101,3 +101,48 @@ class FindArtistTest(CacheIsolationMixin, TestCase):
     def test_an_unknown_name_returns_none(self):
         self._patch({"Auto": [], "Exact": []})
         self.assertIsNone(vocadb.find_artist(["这种歌姬不存在"]))
+
+
+class LatinSignatureTest(CacheIsolationMixin, TestCase):
+    """中日文写法不同、拉丁部分相同也算同一个人（miki 的情况）。"""
+
+    def setUp(self):
+        self._isolate_cache()
+
+    def test_the_signature_keeps_only_latin_letters_and_digits(self):
+        self.assertEqual(vocadb.latin_signature("SF-A2 開発コード miki"), "sfa2miki")
+        self.assertEqual(vocadb.latin_signature("SF-A2开发代号miki"), "sfa2miki")
+        self.assertEqual(vocadb.latin_signature("初音未来"), "")
+
+    def test_a_name_that_differs_only_in_cjk_characters_is_found(self):
+        """站上「SF-A2开发代号miki」、VocaDB「SF-A2 開発コード miki」：精确名/别名全不相等。"""
+        calls = []
+
+        def fake_get(url, params=None, **_kwargs):
+            query = (params or {}).get("query")
+            calls.append(query)
+            if query in ("SF-A2", "miki"):
+                return _response([_artist(146, "SF-A2 開発コード miki", "Vocaloid",
+                                         "SF-A2 Kaihatsu Code miki, miki")])
+            return _response([])
+
+        patcher = mock.patch.object(vocadb, "vocadb_get", side_effect=fake_get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        found = vocadb.find_artist(["SF-A2开发代号miki"])
+        self.assertIsNotNone(found)
+        self.assertEqual(found["id"], 146)
+        self.assertEqual(found["type"], "Vocaloid")
+        self.assertIn("miki", calls)
+
+    def test_a_latin_match_must_be_a_voice_artist(self):
+        def fake_get(url, params=None, **_kwargs):
+            query = (params or {}).get("query")
+            if query in ("SF-A2", "miki"):
+                return _response([_artist(999, "SF-A2 miki", "Producer")])
+            return _response([])
+
+        patcher = mock.patch.object(vocadb, "vocadb_get", side_effect=fake_get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertIsNone(vocadb.find_artist(["SF-A2开发代号miki"]))

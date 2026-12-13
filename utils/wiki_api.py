@@ -352,6 +352,60 @@ def _pick_page(pages: list, title: str) -> dict:
     return exact[0] if exact else (pages[0] if pages else {})
 
 
+def search_categories(term: str, limit: int = 5) -> list:
+    """按关键字搜分类（命名空间 14）→ ["分类名", …]，取不到返回空表。
+
+    用途：歌姬模板找不到分类时给用户提示「相近的分类有…」（用户 2026-12-13 报
+    `SF-A2 开発コードmiki` 这种写法差异时，光说「没有分类」帮不上忙）。
+    """
+    term = str(term or "").strip()
+    if not term:
+        return []
+    try:
+        response = login.get_api_session().get(api_url(), params={
+            "action": "query", "list": "search", "srsearch": term,
+            "srnamespace": "14", "srlimit": limit,
+            "format": "json", "formatversion": "2",
+        }, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as e:
+        logging.warning("搜索分类%s失败：%s", term, e)
+        return []
+    found = []
+    for item in (payload.get("query") or {}).get("search") or []:
+        title = str(item.get("title") or "")
+        if title.startswith("Category:"):
+            found.append(title[len("Category:"):])
+    return found
+
+
+def redirect_target(title: str) -> str:
+    """`title` 是重定向页时返回它指向的页面标题；不是重定向 / 查不到就返回空串。
+
+    用途：歌姬模板生成时用户可能填的是常用名（`miki`），而条目真名是
+    `SF-A2开发代号miki`；分类名跟着条目名走，所以要先跟着重定向走一步。
+    """
+    title = str(title or "").strip()
+    if not title:
+        return ""
+    try:
+        response = login.get_api_session().get(api_url(), params={
+            "action": "query", "titles": title, "redirects": "1",
+            "prop": "info", "format": "json", "formatversion": "2",
+        }, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as e:
+        logging.warning("查询%s的重定向失败：%s", title, e)
+        return ""
+    query = payload.get("query") or {}
+    for item in query.get("redirects") or []:
+        if str(item.get("from") or "") == title:
+            return str(item.get("to") or "")
+    return ""
+
+
 def fetch_page_facts(title: str, any_case: bool = False) -> Dict[str, object]:
     """一次拿到页面的存在性 / 是否重定向 / 是否消歧义页 / 正文。
 
