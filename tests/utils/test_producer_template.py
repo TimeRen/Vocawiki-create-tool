@@ -1187,6 +1187,17 @@ class InsertTemplateTest(unittest.TestCase):
                          "正文\n\n== 注释与外部链接 ==\n<references/>\n{{Ruliea}}\n{{szri}}\n")
         self.assertIn("<references/> 后面", note)
 
+    def test_the_handwritten_category_is_dropped_even_if_the_template_is_already_there(self):
+        """模板已经写好时也要删掉条目里手写的分类（用户 2026-12-13 报好几个条目没删）。"""
+        text = ("正文\n{{Lily|collapsed}}\n[[Category:Lily歌曲]]\n"
+                "[[分类:Lily歌曲|*]]\n[[分类:日语歌曲]]\n")
+        new_text, note = pt.insert_template(text, "Lily", "Lily|collapsed", rewrite=True,
+                                            drop_category="Lily歌曲")
+        self.assertNotIn("Lily歌曲]]", new_text)
+        self.assertIn("[[分类:日语歌曲]]", new_text)
+        self.assertIn("删掉条目里手写的", note)
+        self.assertIn("已包含", note)
+
     def test_a_commented_call_is_not_treated_as_the_template(self):
         """条目「“Ma”生存 - 活下来的是谁？」修订 298503：注释里那句 `{{Lily}}` 不算「已有」。
 
@@ -1584,13 +1595,32 @@ class DropCategoryTest(unittest.TestCase):
                                             pt.POSITION_AFTER_PRODUCER)
         self.assertIn("[[分类:弗里摩侠歌曲]]", new_text)
 
-    def test_an_existing_template_leaves_the_page_alone(self):
-        """模板已经在页面里 → “未改动”，连分类也不碰。"""
+    def test_an_existing_template_keeps_itself_but_still_drops_the_category(self):
+        """模板已经在页面里 → 模板那句原样不动，但手写分类仍要删（用户 2026-12-13 报的）。"""
         text = "正文\n\n{{弗里摩侠|collapsed}}\n\n[[分类:弗里摩侠歌曲]]\n"
-        self.assertEqual((text, "已包含 {{ 弗里摩侠 }}，未改动"),
-                         pt.insert_template(text, "弗里摩侠", "弗里摩侠|collapsed",
+        new_text, note = pt.insert_template(text, "弗里摩侠", "弗里摩侠|collapsed",
                                             pt.POSITION_AFTER_PRODUCER,
-                                            drop_category="弗里摩侠歌曲"))
+                                            drop_category="弗里摩侠歌曲")
+        self.assertEqual(1, new_text.count("{{弗里摩侠|collapsed}}"))
+        self.assertNotIn("分类:弗里摩侠歌曲", new_text)
+        self.assertIn("正文", new_text)
+        self.assertIn("已包含", note)
+        self.assertIn("删掉条目里手写的", note)
+
+    def test_inline_categories_only_lose_the_singer_one(self):
+        """一行并排写了好几个分类时也要摘掉歌姬分类（用户 2026-12-13 报的实测写法）。"""
+        text = ("正文\n[[Category:日本音乐作品]][[Category:使用VOCALOID的歌曲]]"
+                "[[Category:Lily歌曲]][[分类:日语歌曲]]\n")
+        new_text, removed = pt.drop_category_line(text, "Lily歌曲")
+        self.assertEqual(1, removed)
+        self.assertIn("[[Category:日本音乐作品]]", new_text)
+        self.assertIn("[[Category:使用VOCALOID的歌曲]]", new_text)
+        self.assertIn("[[分类:日语歌曲]]", new_text)
+        self.assertNotIn("Lily歌曲", new_text)
+
+    def test_a_commented_category_is_left_alone(self):
+        text = "正文\n<!-- [[分类:Lily歌曲]] -->\n"
+        self.assertEqual((text, 0), pt.drop_category_line(text, "Lily歌曲"))
 
     def test_sortkeys_are_dropped_and_other_categories_are_left_alone(self):
         text = "正文\n\n[[分类:弗里摩侠歌曲|*]]\n[[分类:初音未来歌曲]]\n"

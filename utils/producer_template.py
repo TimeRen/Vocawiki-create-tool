@@ -2606,21 +2606,41 @@ def _insert_template(text: str, template_name: str, call: str = "",
 
 
 def drop_category_line(text: str, category: str) -> Tuple[str, int]:
-    """删掉正文里的 `[[分类:<category>]]` 行 → (新正文, 删掉的行数)。
+    """删掉正文里的 `[[分类:<category>]]` → (新正文, 删掉的处数)。
 
     `[[Category:…]]` / 带排序键（`[[分类:弗里摩侠歌曲|*]]`）/ 行首行尾空格都认。
+    **一行里并排写了好几个分类时只摘掉这一个**（用户 2026-12-13 报的：歌姬分类没去掉，
+    实测 `[[Category:日本音乐作品]][[Category:使用VOCALOID的歌曲]][[Category:Lily歌曲]]`
+    写在同一行，旧的「整行才算」判定直接漏掉）；摘完这行空了就连行一起删。
+    注释里的分类不动（页面上看不见）。
+
     用途见 `insert_template(drop_category=…)`：歌姬模板自己会加「<歌姬>歌曲」分类，
-    往曲子条目里插模板时要把条目里手写的那一行删掉（否则分类重复）。
+    往曲子条目里插模板时要把条目里手写的那一条删掉（否则分类重复）。
     """
     name = str(category or "").strip()
     if not name or not text:
         return text, 0
-    pattern = re.compile(r"^[ \t]*\[\[\s*(?:分类|Category)\s*:\s*" + re.escape(name)
-                         + r"\s*(?:\|[^\[\]]*)?\]\][ \t]*$", re.IGNORECASE)
-    lines = text.split("\n")
-    kept = [line for line in lines if not pattern.match(line)]
-    removed = len(lines) - len(kept)
-    return ("\n".join(kept), removed) if removed else (text, 0)
+    pattern = re.compile(r"\[\[\s*(?:分类|Category)\s*:\s*" + re.escape(name)
+                         + r"\s*(?:\|[^\[\]]*)?\]\]", re.IGNORECASE)
+    removed = 0
+    lines: List[str] = []
+    for line in text.split("\n"):
+        pieces: List[str] = []
+        last = 0
+        for match in pattern.finditer(line):
+            if _inside_comment(line, match.start()):
+                continue
+            pieces.append(line[last:match.start()])
+            last = match.end()
+            removed += 1
+        if not pieces:
+            lines.append(line)
+            continue
+        pieces.append(line[last:])
+        trimmed = "".join(pieces).strip()
+        if trimmed:
+            lines.append(trimmed)
+    return ("\n".join(lines), removed) if removed else (text, 0)
 
 
 def remove_template_call(text: str, template_name: str) -> Tuple[Optional[str], str]:
@@ -2680,7 +2700,9 @@ def insert_template(text: str, template_name: str, call="", position: str = POSI
             note = f"已包含 {_calls_note(wanted)}，未改动"
             if dropped:
                 note += "；并删掉注释里旧的 " + "、".join(dropped)
-            return text, note
+            # ⚠️ 不能在这里 return：页面里模板已经写好时，手写的 `[[分类:<歌姬>歌曲]]`
+            # 照样要删（用户 2026-12-13 报：好几个条目加模板时分类没被去掉）。
+            # note 非空 → 下面不会重复插模板，但 `drop_category` 那段仍会执行。
         if state == "rewritable":
             replaced, note = rewrite_template_call(text, template_name, wanted)
             if replaced is not None:
@@ -2691,7 +2713,9 @@ def insert_template(text: str, template_name: str, call="", position: str = POSI
     text, dropped = _drop_commented_family_calls(text, template_name)
     if dropped:
         note += "；并删掉注释里旧的 " + "、".join(dropped)
-    if not drop_category or text == original:
+    # ⚠️ 不看 `text == original`：模板已经在页面上（state=exact）时 text 没变，
+    # 但条目里手写的 `[[分类:<歌姬>歌曲]]` 仍要删（用户 2026-12-13 报的分类没去掉）。
+    if not drop_category:
         return text, note
     stripped, removed = drop_category_line(text, drop_category)
     if not removed:
