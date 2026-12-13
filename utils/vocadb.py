@@ -749,9 +749,18 @@ def find_artist(candidates) -> Optional[dict]:
     歌姬模板拿它去列这位歌姬的曲库（见 `artist_songs()`，用户 2026-10-12）。
 
     站上的歌姬名是**条目名（中文）**、VocaDB 上是日文名，所以调用方给一串候选名
-    （见 `vocalist_template._vocadb_artist_names()`）；这里按顺序找**名字完全对得上**的，
-    并且优先要 `artistType` 是「唱的人」那种（`VOICE_ARTIST_TYPES`）—— 不然一个同名的
-    P主 会把曲库整个带偏。`candidates` 可以是单个名字或一串名字。
+    （见 `vocalist_template._vocadb_artist_names()`）。以前只认「`name` 与候选名完全相等」，
+    于是 VOCALOID 的 Lily 找不到 —— VocaDB 上她是 artist 139：`name = Lily`、
+    `additionalNames = リリィ`、`artistType = Vocaloid`；`nameMatchMode=Auto` 的前 25 条
+    里没有她，Lily 的红链殿堂曲这一步就静默跳过了（用户 2026-12-13 报 Lily 模板只有
+    有条目的曲子）。现在：
+
+    * 名字对得上 **或** 候选名出现在 `additionalNames` 别名里都算命中；
+    * 先查 `Auto`，没有「唱的人」（`VOICE_ARTIST_TYPES`）就再用 `Exact` 查一次；
+    * 候选择优顺序：唱的人优先、名字完全相等优先（`(voice, exact)` 降序），避免同名
+      Producer / Illustrator 把曲库带偏；
+    * 与 `artistType` 无关的别名命中只当兜底，仍优先精确名字。
+
     查不到返回 `None`；被人机校验挡住时抛 `VocadbBlocked`（调用方当「这一步没做成」处理）。
     """
     wanted = [str(name or "").strip() for name in
@@ -763,30 +772,48 @@ def find_artist(candidates) -> Optional[dict]:
     cached = _cache_lookup(_ARTIST_BUCKET, cache_key)
     if isinstance(cached, dict):
         return cached
+
+    def items_of(name: str, mode: str) -> list:
+        """按名字查一次 VocaDB 艺术家；`nameMatchMode` 见调用处。"""
+        response = vocadb_get(VOCADB_ARTIST_QUERY_URL, params={
+            "query": name, "lang": "Default", "maxResults": 25,
+            "fields": "AdditionalNames", "nameMatchMode": mode})
+        return response.json().get("items") or []
+
     for name in wanted:
-        try:
-            response = vocadb_get(VOCADB_ARTIST_QUERY_URL, params={
-                "query": name, "lang": "Default", "maxResults": 10,
-                "fields": "AdditionalNames", "nameMatchMode": "Auto"})
-            items = response.json().get("items") or []
-        except VocadbBlocked:
-            raise
-        except Exception as e:                    # 查不到 / 网络抖动都当「这条路走不通」
-            logging.warning("在VocaDB上找艺术家「%s」失败：%s", name, e)
-            return None
-        exact = [item for item in items if str(item.get("name") or "").strip() == name]
-        voices = [item for item in exact
-                  if str(item.get("artistType") or "") in VOICE_ARTIST_TYPES]
-        for item in voices or exact:
-            if not item.get("id"):
-                continue
-            aliases = parse_additional_names(item.get("additionalNames"))
-            found = {"id": item.get("id"), "name": str(item.get("name") or name).strip(),
-                     "aliases": aliases, "type": str(item.get("artistType") or "")}
-            # 只缓存**查到的**：查不到可能是这一趟网络抖动，缓存 7 天会把这条路白关掉
-            _load_cache()[_ARTIST_BUCKET][cache_key] = {"at": time.time(), "value": found}
-            _save_cache()
-            return found
+        ranked = []                          # [(排序键, item)]
+        for mode in ("Auto", "Exact"):
+            try:
+                items = items_of(name, mode)
+            except VocadbBlocked:
+                raise
+            except Exception as e:           # 查不到 / 网络抖动都当「这条路走不通」
+                logging.warning("在VocaDB上找艺术家「%s」失败：%s", name, e)
+                return None
+            for item in items:
+                if not item.get("id"):
+                    continue
+                title = str(item.get("name") or "").strip()
+                aliases = [str(alias).strip()
+                           for alias in parse_additional_names(item.get("additionalNames"))]
+                exact = title == name
+                if not (exact or name in aliases):
+                    continue
+                voice = str(item.get("artistType") or "") in VOICE_ARTIST_TYPES
+                ranked.append(((voice, exact), item))
+            if any(key[0] for key, _item in ranked):
+                break                        # 已经找到唱的人了，不用再 Exact 查一遍
+        if not ranked:
+            continue
+        ranked.sort(key=lambda pair: (pair[0][0], pair[0][1]), reverse=True)
+        item = ranked[0][1]
+        aliases = parse_additional_names(item.get("additionalNames"))
+        found = {"id": item.get("id"), "name": str(item.get("name") or name).strip(),
+                 "aliases": aliases, "type": str(item.get("artistType") or "")}
+        # 只缓存**查到的**：查不到可能是这一趟网络抖动，缓存 7 天会把这条路白关掉
+        _load_cache()[_ARTIST_BUCKET][cache_key] = {"at": time.time(), "value": found}
+        _save_cache()
+        return found
     return None
 
 
