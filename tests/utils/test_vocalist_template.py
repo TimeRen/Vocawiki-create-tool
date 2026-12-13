@@ -581,6 +581,64 @@ class ClassifyTest(unittest.TestCase):
 
 # ============================================================ 翻唱记号 / 红链与「无法收录」
 
+class MultiVersionHonorTest(unittest.TestCase):
+    """多版本条目里，殿堂/传说记录写的是**别人的版本** → 这一版按翻唱处理。
+
+    用户 2026-12-13 报的 `Template:SF-A2开发代号miki` rev 298724：
+    `[[你不知道的故事/Ciel|君の知らない物語]]` 的传说曲记录写的是 GUMI 版 `sm8899411`，
+    miki 版是 `sm9173955` —— 站上把 miki 这版放进「其他」栏并写 `*`。
+    """
+
+    PAGE = """{{标题替换|{{lj|君の知らない物語}}}}
+{{tabs
+|bt1 = 原版
+|tab1 = {{VOCALOID_Songbox
+|演唱 = [[GUMI]]
+|歌曲名称 = {{lj|君の知らない物語}}
+|P主 = {{lj|[[Ciel]]}}
+|投稿 = {{VOCALOID Songbox/card|nnd|sm8899411|2009年11月23日}}
+}}
+|bt2 = miki
+|tab2 = {{VOCALOID_Songbox
+|演唱 = [[SF-A2开发代号miki]]
+|歌曲名称 = {{lj|君の知らない物語}}
+|P主 = {{lj|[[Ciel]]}}
+|投稿 = {{VOCALOID Songbox/card|nnd|sm9173955|2009年12月23日}}
+}}
+}}
+[[Category:翻唱歌曲]]
+"""
+
+    def test_song_versions_are_split_apart(self):
+        versions = vt.song_versions(self.PAGE)
+        self.assertEqual(2, len(versions))
+        self.assertEqual((("niconico", "sm8899411"),), versions[0].pvs)
+        self.assertEqual((("niconico", "sm9173955"),), versions[1].pvs)
+        self.assertEqual("2009-12-23", versions[1].date)
+
+    def test_a_honor_won_by_another_version_makes_this_one_a_cover(self):
+        work = _work("SF-A2开发代号miki")
+        fact = vt.song_fact("君の知らない物語", self.PAGE, vocalist="SF-A2开发代号miki")
+        entries = [vt.HallEntry("君の知らない物語", "君の知らない物語", vt.RANK_LEGEND,
+                                "niconico", "2009", pvs=(("niconico", "sm8899411"),))]
+        vt.classify(work, entries, {"君の知らない物語": fact}, ["君の知らない物語"])
+        song = work.songs[0]
+        self.assertTrue(song.cover)
+        self.assertEqual([("其他", "niconico")], song.places)
+        self.assertEqual("2009", song.year)
+        self.assertIn("别的版本", song.note)
+
+    def test_a_honor_won_by_this_version_is_kept(self):
+        work = _work("SF-A2开发代号miki")
+        fact = vt.song_fact("君の知らない物語", self.PAGE, vocalist="SF-A2开发代号miki")
+        entries = [vt.HallEntry("君の知らない物語", "君の知らない物語", vt.RANK_LEGEND,
+                                "niconico", "2009", pvs=(("niconico", "sm9173955"),))]
+        vt.classify(work, entries, {"君の知らない物語": fact}, ["君の知らない物語"])
+        song = work.songs[0]
+        self.assertFalse(song.cover)
+        self.assertEqual([("传说曲", "niconico")], song.places)
+
+
 class CoverAndRedLinkTest(unittest.TestCase):
     """两件站上一定会写、我们以前会丢掉的东西（用户 2026-10-01）。
 

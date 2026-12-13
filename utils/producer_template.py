@@ -2342,24 +2342,40 @@ def is_activity_template(line: str) -> bool:
     return bool(ACTIVITY_PREFIX_RE.match(name)) or bool(ACTIVITY_SEASON_RE.search(name))
 
 
+FAMILY_TEMPLATE_RE = re.compile(
+    r"^\s*\{\{\s*(?:VOCALOID|CeVIO|Synthesizer\s*V|UTAU|AH[- ]?Software"
+    r"|ボーカロイド|[^{}|\n]*大家族)", re.IGNORECASE)
+
+
+def is_family_template(line: str) -> bool:
+    """这一行是不是**大家族模板**（`{{VOCALOID大家族}}` / `{{AH-Software}}` / `{{Synthesizer V}}`）。
+
+    歌姬模板自己（`{{重音Teto|nocate=1}}`、`{{歌姬/2024|collapsed}}`）要排在它们
+    **前面**：用户 2026-12-13 在 `SF-A2开发代号miki` 上把模板放在
+    `{{AH-Software}}` / `{{VOCALOID大家族}}` / `{{Synthesizer V}}` 之上。
+    旧规则只认「活动模板」当边界，于是往歌姬条目里插自我模板时会落到这几个大家族模板后面。
+    """
+    return bool(FAMILY_TEMPLATE_RE.match(line or ""))
+
+
 def _insert_offset(block: Sequence[str], position: str) -> int:
     """在一串模板里的落点（下标）。
 
     * `top` → `0`（最前面）；
-    * `after_producer` → **最后一个非活动模板之后、第一个活动模板之前**：
+    * `after_producer` → **最后一个非活动模板之后、第一个活动/大家族模板之前**：
       没有活动模板时就落在整串末尾（= 跟在 P主/歌手模板后面）；
       整串里面全是活动模板、或者活动模板排在前面时，落在第一个活动模板之前。
     """
     if position != POSITION_AFTER_PRODUCER:
         return 0
-    first_activity = len(block)
+    first_boundary = len(block)
     last_other = -1
     for index, line in enumerate(block):
-        if is_activity_template(line):
-            first_activity = index
+        if is_activity_template(line) or is_family_template(line):
+            first_boundary = index
             break
         last_other = index
-    return min(first_activity, last_other + 1)
+    return min(first_boundary, last_other + 1)
 
 
 def _plain_template_block(lines: Sequence[str], end: int) -> Tuple[int, int]:
@@ -2476,6 +2492,49 @@ def _insert_after_commented_note(text: str, heading_index: int, calls: Sequence[
     return "\n".join(_blank_before_categories(merged.split("\n"))), note
 
 
+LIST_ITEM_RE = re.compile(r"^[ \t]*[*#:]+")
+
+
+def _after_reference_items(lines: List[str], index: int,
+                           skip_calls: Optional[set] = None) -> int:
+    """参考文献行后面的「外部链接」列表块之后的位置（用户 2026-12-13 报的 miki 条目）。
+
+    真实页面（`SF-A2开发代号miki` rev 298702）：
+    `<references />` → `* [https://… AHS官网介绍页]` … 五条 → `{{SF-A2开发代号miki|nocate=1}}`
+    → `{{AH-Software}}`。工具原来紧跟 `<references />` 插，插在了列表上面；用户手工
+    把它挪到了列表下面。这里把落点沿列表项往后推（空行跟着列表走），直到列表块结束。
+    """
+    cursor = index
+    while True:
+        probe = cursor
+        while probe < len(lines) and not lines[probe].strip():
+            probe += 1
+        if probe < len(lines) and LIST_ITEM_RE.match(lines[probe]):
+            cursor = probe + 1
+            continue
+        if skip_calls and probe < len(lines) and lines[probe].strip() in skip_calls:
+            # 模板夹在参考文献行和列表块之间（旧版工具插错的位置）→ 越过它继续找列表
+            cursor = probe + 1
+            continue
+        break
+    return cursor
+
+
+def _call_after_reference_block(text: str, start: int, position: int) -> bool:
+    """`position` 处的模板调用是否在「参考文献行 + 紧随的列表块」之后。"""
+    lines = text[start:position].split("\n")
+    ref_at = None
+    for index, line in enumerate(lines):
+        if REFERENCES_RE.match(line):
+            ref_at = index
+    if ref_at is None:
+        return True
+    for line in lines[ref_at + 1:]:
+        if line.strip() and not LIST_ITEM_RE.match(line):
+            return False
+    return True
+
+
 def _insert_template(text: str, template_name: str, call: str = "",
                      position: str = POSITION_TOP) -> Tuple[str, str]:
     """把 `{{模板名}}` 插进条目正文；返回 (新正文, 说明)。
@@ -2587,6 +2646,9 @@ def _insert_template(text: str, template_name: str, call: str = "",
             index = line_index + 1
             anchor_line = line.strip()
             break
+    # 参考文献行后面常跟「== 外部链接 ==」的列表：模板排在列表之后、大家族模板之前
+    if anchor_line:
+        index = _after_reference_items(tail, index)
     # 落点后面紧跟的那一串模板行（与「从标题上方挪下来的」连成同一串）
     run_end = index
     while run_end < len(tail) and _is_template_line(tail[run_end]):
@@ -2801,13 +2863,65 @@ def _move_family_calls_into_note_section(text: str, template_name: str) -> Tuple
     calls = template_family_calls(text, template_name)
     if not calls:
         return text, []
+    tail_lines = tail.split("\n")
+    ref_index = None
+    for line_index, line in enumerate(tail_lines[1:], start=1):
+        if REFERENCES_RE.match(line):
+            ref_index = line_index
+            break
+    stop = (_after_reference_items(tail_lines, ref_index + 1, set(calls))
+            if ref_index is not None else 0)
+    list_indexes = [line_index for line_index in range(1, stop)
+                    if LIST_ITEM_RE.match(tail_lines[line_index])]
+    if list_indexes:
+        boundary = max(list_indexes) + 1
+    else:
+        boundary = (ref_index + 1) if ref_index is not None else 0
+    call_indexes = set()
+    for line_index, line in enumerate(tail_lines):
+        if line.strip() in set(calls):
+            call_indexes.add(line_index)
     inside = [item for item in calls
-              if heading.start() <= text.find(item) < zone_end
+              if any(line.strip() == item and line_index >= boundary
+                     for line_index, line in enumerate(tail_lines))
+              and heading.start() <= text.find(item) < zone_end
               and not _inside_comment(text, text.find(item))]
     if inside:
         return text, []          # 已经有调用在正确位置，保持原样（交给 state=exact 分支）
     moved: List[str] = []
-    for item in sorted(set(calls), key=lambda value: -text.find(value)):
+    wanted = set(calls)
+    kept: List[str] = []
+    previous = ""
+    for line in text.split("\n"):
+        if line.strip() in wanted:
+            moved.append(line.strip())
+            # 夹在参考文献行和外部链接列表之间的调用：直接删掉，别留空行
+            if not REFERENCES_RE.match(previous or ""):
+                kept.append("")
+            previous = kept[-1] if kept else ""
+            continue
+        kept.append(line)
+        if line.strip():
+            previous = line
+    # 被挪走的调用原来贴在参考文献行上面时，删掉留下的空行，免得参考文献前多一个空行
+    cleaned: List[str] = []
+    for line in kept:
+        if (not line.strip() and cleaned and REFERENCES_RE.match(cleaned[-1] or "") is None
+                and REFERENCES_RE.match(line) is None):
+            cleaned.append(line)
+            continue
+        if not line.strip() and cleaned and not cleaned[-1].strip():
+            continue
+        cleaned.append(line)
+    trimmed: List[str] = []
+    for index, line in enumerate(cleaned):
+        nxt = cleaned[index + 1] if index + 1 < len(cleaned) else ""
+        if not line.strip() and nxt and REFERENCES_RE.match(nxt):
+            continue
+        trimmed.append(line)
+    kept = trimmed
+    text = "\n".join(kept)
+    for item in sorted(wanted - set(moved), key=lambda value: -text.find(value)):
         start = text.find(item)
         if start < 0:
             continue

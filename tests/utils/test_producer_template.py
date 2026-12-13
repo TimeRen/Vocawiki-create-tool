@@ -1329,6 +1329,45 @@ class InsertTemplateTest(unittest.TestCase):
             "{{重音Teto/2024|collapsed}}\n{{The VOCALOID Collection2025冬}}\n")
         self.assertIn("P主/歌手模板后面", note)
 
+    def test_insertion_goes_after_the_external_link_list(self):
+        """参考文献行后面跟着「外部链接」列表时，模板排在列表**之后**（用户 2026-12-13 的 miki 条目）。
+
+        真实页面（`SF-A2开发代号miki` rev 298702）：`<references />` → 五条 `* [http…]` →
+        模板；旧代码紧跟参考文献行插，插到了列表上面。
+        """
+        text = ("==注释与外部鏈接==\n<references />\n"
+                "* [https://www.ah-soft.com/vocaloid/miki/ AHS官网介绍页]\n"
+                "* [https://vocadb.net/Ar/146 vocadb]\n"
+                "{{AH-Software}}\n{{VOCALOID大家族}}\n\n[[Category:虚拟歌手]]\n")
+        new_text, note = pt.insert_template(text, "SF-A2开发代号miki",
+                                           call="SF-A2开发代号miki|nocate=1",
+                                           position=pt.POSITION_AFTER_PRODUCER)
+        self.assertEqual(
+            new_text,
+            "==注释与外部鏈接==\n<references />\n"
+            "* [https://www.ah-soft.com/vocaloid/miki/ AHS官网介绍页]\n"
+            "* [https://vocadb.net/Ar/146 vocadb]\n"
+            "{{SF-A2开发代号miki|nocate=1}}\n"
+            "{{AH-Software}}\n{{VOCALOID大家族}}\n\n[[Category:虚拟歌手]]\n")
+        self.assertIn("<references /> 后面", note)
+
+    def test_self_template_sits_before_family_templates(self):
+        """歌姬模板自己排在**大家族模板前面**（`{{AH-Software}}` 这些）。"""
+        text = ("== 注释 ==\n<references/>\n{{VOCALOID大家族}}\n{{Synthesizer V}}\n")
+        new_text, _note = pt.insert_template(text, "歌爱雪", call="歌爱雪|nocate=1",
+                                            position=pt.POSITION_AFTER_PRODUCER)
+        self.assertEqual(new_text,
+                         "== 注释 ==\n<references/>\n{{歌爱雪|nocate=1}}\n"
+                         "{{VOCALOID大家族}}\n{{Synthesizer V}}\n")
+
+    def test_family_templates_are_recognised(self):
+        for line in ("{{VOCALOID大家族}}", "{{AH-Software}}", "{{Synthesizer V}}",
+                     "{{ボーカロイド大家族}}"):
+            self.assertTrue(pt.is_family_template(line), line)
+        for line in ("{{重音Teto/2024|nocate=1}}", "{{NurseRobot TypeT}}",
+                     "{{The VOCALOID Collection2025冬}}", "{{clear}}"):
+            self.assertFalse(pt.is_family_template(line), line)
+
     def test_after_producer_appends_after_the_last_non_activity_template(self):
         """一串里没有活动模板 → 落在整串末尾（还是「P主模板后面」）。"""
         text = ("正文\n\n== 注释 ==\n<references/>\n"
@@ -1500,11 +1539,18 @@ class InsertTemplateTest(unittest.TestCase):
         self.assertIn("1 个大家族模板", note)
 
     def test_skip_when_already_there(self):
-        # 已经在注释小节里 → 一个字都不动
-        text = "正文\n\n== 注释 ==\n{{雄之助}}\n<references/>\n"
+        # 已经在注释小节里、参考文献行**后面** → 一个字都不动
+        text = "正文\n\n== 注释 ==\n<references/>\n{{雄之助}}\n"
         new_text, note = pt.insert_template(text, "雄之助")
         self.assertEqual(new_text, text)
         self.assertIn("已包含", note)
+
+    def test_a_call_before_the_references_line_is_moved_below_it(self):
+        # 旧写法把模板插在标题下面、参考文献行上面 → 挪到参考文献行后面（用户 2026-12-13 miki 条目）
+        text = "正文\n\n== 注释 ==\n{{雄之助}}\n<references/>\n"
+        new_text, note = pt.insert_template(text, "雄之助")
+        self.assertEqual(new_text, "正文\n\n== 注释 ==\n<references/>\n{{雄之助}}\n")
+        self.assertIn("挪到", note)
 
     def test_a_template_above_the_heading_is_moved_when_rewriting_is_off(self):
         # 在标题上方（旧版工具插错的位置）→ 挪进注释小节，参数保留（用户 2026-12-13）

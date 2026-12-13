@@ -309,6 +309,65 @@ class HallEntry:
 
 
 @dataclass
+class SongVersion:
+    """多版本条目里的一个 Songbox：谁唱的、投在哪些站、各站日期。
+
+    用户 2026-12-13 报的 `SF-A2开发代号miki`：`[[你不知道的故事/Ciel|君の知らない物語]]`
+    是两个版本（GUMI 版 `sm8899411` / miki 版 `sm9173955`），殿堂页里那条传说曲记录写的是
+    GUMI 版 —— 荣誉属于别的版本，miki 这版只算翻唱。
+    """
+
+    singers: Tuple[str, ...] = ()
+    pvs: Tuple[Tuple[str, str], ...] = ()          # (站点, 投稿编号)
+    dates: Tuple[str, ...] = ()                    # 这一版的投稿日期（ISO、去重排序）
+    station_dates: Dict[str, str] = field(default_factory=dict)   # 站点 → 日期
+
+    @property
+    def stations(self) -> Tuple[str, ...]:
+        found = [station for station, _pv in self.pvs]
+        found.extend(station for station in self.station_dates if station not in found)
+        return tuple(station for station in STATIONS if station in found)
+
+    @property
+    def date(self) -> str:
+        return min(self.dates, key=_date_key) if self.dates else ""
+
+    @property
+    def year(self) -> str:
+        match = YEAR_RE.search(self.date or "")
+        return match.group(1) if match else ""
+
+
+def song_versions(text: str) -> List[SongVersion]:
+    """把条目的每个 Songbox 拆开：谁唱的、投稿编号、投稿日期（多版本条目才用得上）。"""
+    versions: List[SongVersion] = []
+    for body in _songbox_bodies(text):
+        if "=" not in body:          # `{{…Songbox/card|…}}` 也被正则匹配进来，没有参数
+            continue
+        pvs: List[Tuple[str, str]] = []
+        for param, station in STATION_ID_PARAMS:
+            match = re.search(r"\|\s*" + param + r"\s*=\s*([^|\n}]+)", body)
+            if not match:
+                continue
+            value = clean_title(_unwrap(match.group(1))).strip()
+            if value and (station, value) not in pvs:
+                pvs.append((station, value))
+        for params in SONGBOX_CARD_RE.findall(body):
+            station = _card_site(params)
+            if not station:
+                continue
+            for part in [piece.strip() for piece in params.split("|")][1:]:
+                if re.fullmatch(r"[A-Za-z]{0,3}\d{4,}", part) \
+                        and (station, part) not in pvs:
+                    pvs.append((station, part))
+        dates = tuple(dict.fromkeys(_iso_date(value) for value in
+                                    sorted(_dates_from_songbox(body), key=_date_key)))
+        versions.append(SongVersion(singers=_body_singers(body), pvs=tuple(pvs),
+                                    dates=dates, station_dates=_station_dates(body)))
+    return versions
+
+
+@dataclass
 class SongFact:
     """一首歌曲条目里读出来的事实（信息框 + 荣誉题头）。"""
 
@@ -339,6 +398,9 @@ class SongFact:
     # 「演唱」里**只挂在精选碟 / 专辑上**的歌姬（`[[IA]]（IA精选碟）`）：
     # 这位歌姬不是这首歌的演唱者 → 不算她的曲子（见 `_album_only_singers()`）
     album_singers: Tuple[str, ...] = ()
+    # 每个 Songbox 版本的明细（演唱者 / PV 编号 / 日期）：多版本条目里用来判断
+    # 「殿堂页的荣誉记录是哪一版拿的」（用户 2026-12-13 报的 miki 翻唱曲）
+    versions: Tuple[SongVersion, ...] = ()
 
     @property
     def years(self) -> Tuple[str, ...]:
@@ -1355,7 +1417,8 @@ def song_fact(title: str, text: Optional[str], ja_hint: str = "",
     fact.ja = ja_hint or _declared_ja(text)
     fact.singers = _singers(text)          # 所有版本（用来核对「分类里是这位歌姬唱的吗」）
     fact.album_singers = _album_only_singers(text)   # 只挂在精选碟 / 专辑上的那些
-    fact.multi_version = len(_songbox_bodies(text)) > 1
+    fact.versions = tuple(song_versions(text))
+    fact.multi_version = len(fact.versions) > 1
     # 条目的「== 二次创作 ==」段落里点到这位歌姬了吗（信息框认不出她时靠这条定收不收）
     fact.secondary = secondary_has_singer(text, vocalist)
     # 专辑曲：信息框写了「收录专辑」但**一个投稿 ID 都没有**（实测 `八十八键的宇宙`、
@@ -1419,6 +1482,59 @@ def belongs_to(text: str, vocalist: str) -> bool:
 
 
 # ============================================================ 分栏
+
+def _downgrade_version_honor(song: VocalistSong, fact: Optional[SongFact],
+                              entries: Sequence[HallEntry], vocalist: str) -> bool:
+    """多版本条目里，殿堂/传说记录属于**别的版本** → 这一版只算翻唱、放进「其他」栏。
+
+    用户 2026-12-13 报的 `SF-A2开发代号miki`：`君の知らない物語` 的殿堂页记录写的是
+    GUMI 版 `nnd_id = sm8899411`，miki 版是 `sm9173955` —— 荣誉不是这一版拿的，站上
+    `Template:SF-A2开发代号miki` 把它放在「其他」栏并写 `*`。
+
+    判据：条目是多版本、殿堂/传说记录的 PV 与「这位歌姬自己的版本」的 PV **没有交集**。
+    """
+    if fact is None or not fact.multi_version or not entries:
+        return False
+    own = [version for version in fact.versions
+           if version.pvs and _singer_matches(version.singers, vocalist)]
+    if not own:
+        return False
+    hall_pvs = {str(pv).strip() for entry in entries
+                for _station, pv in entry.pvs if str(pv).strip()}
+    own_pvs = {str(pv).strip() for version in own
+               for _station, pv in version.pvs if str(pv).strip()}
+    if not hall_pvs or not own_pvs or hall_pvs & own_pvs:
+        return False
+    stations: List[str] = []
+    for version in own:
+        for station in version.stations:
+            if station not in stations:
+                stations.append(station)
+    stations = [station for station in STATIONS if station in stations] or list(fact.stations)
+    if not stations:
+        return False
+    song.places = [(RANK_OTHER, station) for station in stations]
+    song.cover = True
+    song.kind = OTHER_UNHALL
+    song.place_years = {}
+    first = min(own, key=lambda version: (_date_key(version.date), version.date))
+    if first.date:
+        song.date = first.date
+    if first.year:
+        song.year = first.year
+        song.years = sorted({*song.years, *[version.year for version in own
+                                            if version.year]})
+    for version in own:
+        for station in version.stations:
+            year = str(version.station_dates.get(station, ""))[:4]
+            if year.isdigit():
+                song.place_years[(RANK_OTHER, station)] = year
+    song.note = "；".join(filter(None, [
+        song.note,
+        f"殿堂页那条记录写的是别的版本（PV {'、'.join(sorted(hall_pvs))}，"
+        f"这一版是 {'、'.join(sorted(own_pvs))}），按翻唱放进其他栏"]))
+    return True
+
 
 def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
              facts: Dict[str, SongFact], titles: Sequence[str]) -> None:
@@ -1505,6 +1621,7 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
                     break
         _drop_youtube_hall(song, fact, entries)   # ★ YouTube 的殿堂曲不列（用户 2026-09-30）
         _fill_place_years(song, fact, prefer_station_dates=own_version)   # ★ 每（栏,站点）的年
+        _downgrade_version_honor(song, fact, entries, work.name)   # ★ 荣誉属于别的版本 → 翻唱
         _flag_song(song, fact)
         if song.flag and len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
