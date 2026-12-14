@@ -1,4 +1,4 @@
-﻿# Vocawiki-create-tool Vocawiki条目辅助工具
+# Vocawiki-create-tool Vocawiki条目辅助工具
 
 Automatically generates Wikitext for Japanese VOCALOID songs, tailored specifically for the [Vocawiki](https://voca.wiki/). If you are not a Chinese speaker, this project is probably useless to you.
 
@@ -357,6 +357,7 @@ Template:<歌姬>                  ← 主模板：相关人物 + 各年份的�
 - 分类里**最多处理 20000 首**，这个量级请配「只新建年份子页」用（不拆分时「其他」栏会有几千首）；
 - 「只新建年份子页」模式下**子页不会自动挂到主模板上**，要自己把 `{{<歌姬>/<年份>|nocate=1}}` 加进去；
 - 没有年份的曲子会进待复核，不处理就不会出现在任何页面里。
+- 旧版（2.4.175 及更早）跑「按 nicovideo 稿件核对红链」时可能弹 `Object of type datetime is not JSON serializable` 并中断生成：那是稿件缓存的投稿日期没转字符串的 bug（2.4.176 已修）。升级程序后重试即可；暂时不想核对可以先把 `vocalist_thumbinfo_probe` 设成 `false`。
 
 ## 生成榜单条目（侧栏第四个功能）
 
