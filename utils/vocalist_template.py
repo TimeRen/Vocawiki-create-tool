@@ -1637,12 +1637,18 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
         _apply_honor_header(song, fact)          # ★ 条目自己的荣誉题头优先（用户 2026-09-30）
         # 上标（`<sup>CeVIO</sup>`）：条目荣誉题头里的引擎跟这位歌姬的主引擎不一样就标出来
         # （用户 2026-10-01：拆 `Template:IA` 时那些 CeVIO 版的上标要保留）
+        # ⚠️ VOCALOID 是默认引擎，题头里第一个非主引擎是 VOCALOID 时不标上标：那种题头是
+        # 翻唱里夹着 VOCALOID 版（别人唱的），不是这位歌姬自己的版本拿到的荣誉。实测人工
+        # 版 `Template:东北切蒲英`：VOCALOID 领头的 `昏暗City Life`/`请给我买游戏`/`阿卡贝拉
+        # 一起唱！！` 都没有上标，标了的 18 首领头引擎分别是 NEUTRINO / VOICEROID / VOICEVOX。
         main_engine = str(work.engine or "").strip()
         if main_engine and fact is not None and not fact.multi_version:
             for engine in fact.engines:
-                if engine.lower() != main_engine.lower():
+                if engine.lower() == main_engine.lower():
+                    continue
+                if engine.strip().lower() != "vocaloid":
                     song.super_engine = song.super_engine or engine
-                    break
+                break
         _drop_youtube_hall(song, fact, entries)   # ★ YouTube 的殿堂曲不列（用户 2026-09-30）
         _fill_place_years(song, fact, prefer_station_dates=own_version)   # ★ 每（栏,站点）的年
         _downgrade_version_honor(song, fact, entries, work.name)   # ★ 荣誉属于别的版本 → 翻唱
@@ -1862,6 +1868,7 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
     if not buckets:
         return 0
     added = 0
+    skipped_other = 0
     if progress is not None:
         progress(f"正在核 {len(buckets)} 首红链合唱曲的歌姬名单…")
     missing = wiki_api.pages_exist(list(buckets))
@@ -1876,6 +1883,12 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
                             date=found.get("date", ""), page_exists=False,
                             source="殿堂页（合唱，VocaDB 核对）")
         _fill_from_hall(song, entries)
+        _drop_youtube_hall(song, None, entries)   # YouTube 上的殿堂曲站上不列（同分类那条路）
+        if _red_link_falls_into_other(song):
+            logging.info("殿堂页上的合唱红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
+                         "「其他」栏也只收已有条目），不收", title)
+            skipped_other += 1
+            continue
         if found.get("year") and "取不到投稿年" in str(song.note):
             song.note = song.note.replace("；取不到投稿年", "")
         song.note = "；".join(filter(None, [
@@ -1892,6 +1905,10 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
     if added:
         logging.info("红链合唱曲里VocaDB确认有%s的%d首，已补进模板", name, added)
         work.summary = "；".join(filter(None, [work.summary, f"VocaDB 补了 {added} 首红链合唱曲"]))
+    if skipped_other:
+        work.summary = "；".join(filter(None, [
+            work.summary,
+            f"另有 {skipped_other} 首合唱红链只上了 YouTube 殿堂页，站上不列、未收"]))
     return added
 
 
@@ -2209,6 +2226,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         return _fill_red_links_from_thumbinfo(work, buckets, set(), name, artists, progress)
     exists = _pages_exist_loose([title for title, _entries, _hit in matched])
     added = 0
+    skipped_other = 0                 # 红链只上了 YouTube 殿堂页 → 兜进「其他」也不收
     used: Dict[object, str] = {}      # VocaDB 曲目 id → 已经补进来的标题（同曲不同名时去重）
     for title, entries, found in matched:
         if exists.get(title, False):
@@ -2225,7 +2243,6 @@ def fill_red_links_from_vocadb(work: VocalistWork,
             # `Singason`）—— 别再补一条同曲不同名的，不然模板里会出现两遍
             logging.info("殿堂页上的红链「%s」（%s）就是站上已有的条目，跳过", title, ja)
             continue
-        used[key] = title
         song = VocalistSong(title=title, ja=ja,
                             year=entries[0].year or str(found.get("date") or "")[:4],
                             date=str(found.get("date") or ""), page_exists=False,
@@ -2233,6 +2250,16 @@ def fill_red_links_from_vocadb(work: VocalistWork,
                             source="殿堂页（VocaDB 核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)      # YouTube 上的殿堂曲站上不列（同分类那条路）
+        if _red_link_falls_into_other(song):
+            # 用户 2026-12-14 人工修正 Template:东北切蒲英：删掉 `攻击战`（攻撃戦だ）/`苏维埃进行曲`
+            # 这两首只上了 `NEUTRINO殿堂曲/YouTube投稿` 的红链翻唱 —— 「其他」栏写明只收
+            # Vocawiki 已有条目，红链唯一收录理由是上殿堂 / 传说页；YouTube 殿堂又不列，
+            # 兜进「其他」两边都违反
+            logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
+                         "「其他」栏也只收已有条目），不收", title)
+            skipped_other += 1
+            continue
+        used[key] = title
         # ⚠️ `source` 要**最后**写：`_fill_from_hall()` 会把它覆盖成「殿堂页：<页面>」，
         # 这一条是 VocaDB 核对出来的，界面上要能看出来（殿堂页名写在 note 里了）
         song.source = "殿堂页（VocaDB 核对）"
@@ -2261,13 +2288,33 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         if added:
             work.summary = "；".join(filter(None, [work.summary,
                                                   f"VocaDB 核出 {added} 首红链殿堂 / 传说曲"]))
+    if skipped_other:
+        work.summary = "；".join(filter(None, [
+            work.summary,
+            f"另有 {skipped_other} 首红链只上了 YouTube 殿堂页，站上不列、未收"]))
     return added + thumb_added
 
 
 def _thumbinfo_song_title(info: dict) -> str:
-    """从稿件标题里去掉【歌姬】之类的前缀，剩下的当候选日文曲名。"""
+    """从稿件标题里收拾出候选日文曲名。
+
+    稿件标题常见写法是「【歌姬】曲名【オリジナル】」「[歌姬]　曲名　[歌うVOICEROID]」
+    「【歌姬】曲名 / 原曲歌手【カバー】」：把开头的歌姬标注、结尾的说明与原曲署名、
+    「/」后面的原曲歌手都去掉，剩下的才是曲名。否则红链的显示名会变成整句稿件标题
+    —— 实测 `キセキ` 的 sm33323972 标题是 `[琴葉茜・葵]　キセキ　[歌うVOICEROID]`，
+    人工版写的是 `[[キセキ]]`。
+    """
     title = str((info or {}).get("title") or "").strip()
-    return re.sub(r"^【[^】]*】\s*", "", title).strip() or title
+    if not title:
+        return ""
+    cleaned = re.sub(r"^(?:【[^】]*】|\[[^\]]*\]|（[^）]*）)\s*", "", title).strip()
+    while True:
+        stripped = re.sub(r"\s*(?:【[^】]*】|\[[^\]]*\])\s*$", "", cleaned).strip()
+        if stripped == cleaned or not stripped:
+            break
+        cleaned = stripped
+    head = re.split(r"\s*[/／]\s*", cleaned, maxsplit=1)[0].strip()
+    return head or cleaned or title
 
 
 def _hall_page_engine(page: str) -> str:
@@ -2418,6 +2465,7 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
                 work.summary, f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）"]))
         return 0
     added = 0
+    skipped_other = 0
     used: Dict[str, str] = {}
     for title, entries, info in matched:
         if title in known:
@@ -2427,13 +2475,18 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
         key = f"{info.get('id') or ''}:{title}"
         if key in used or ja in known:
             continue
-        used[key] = title
         date = str(info.get("date_utc8") or "")[:10] or str(info.get("date_jst") or "")[:10]
         song = VocalistSong(title=title, ja=ja, year=date[:4], date=date, page_exists=False,
                             cover=any(entry.cover for entry in entries),
                             source="殿堂页（稿件核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)
+        if _red_link_falls_into_other(song):
+            logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
+                         "「其他」栏也只收已有条目），不收", title)
+            skipped_other += 1
+            continue
+        used[key] = title
         # `source` 最后写：`_fill_from_hall()` 会把它覆盖成「殿堂页：<页面>」
         song.source = "殿堂页（稿件核对）"
         song.note = "；".join(filter(None, [
@@ -2451,11 +2504,13 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
-    if added or skipped:
+    if added or skipped or skipped_other:
         work.summary = "；".join(filter(None, [
             work.summary,
             f"按稿件信息核出 {added} 首红链殿堂 / 传说曲" if added else "",
-            f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）" if skipped else ""]))
+            f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）" if skipped else "",
+            f"另有 {skipped_other} 首红链只上了 YouTube 殿堂页，站上不列、未收"
+            if skipped_other else ""]))
     if added:
         logging.info("红链殿堂 / 传说曲里按稿件信息核出%s的%d首，已补进模板", name, added)
     return added
@@ -2634,6 +2689,17 @@ def _drop_youtube_hall(song: VocalistSong, fact: Optional[SongFact],
     song.source = f"{source}（YouTube 殿堂不列）" if source else song.source
     song.note = "；".join(filter(None, [song.note,
                                        "YouTube 上的殿堂曲不在模板里列，这条归入「其他」"]))
+
+
+def _red_link_falls_into_other(song: VocalistSong) -> bool:
+    """红链补进来后只剩「其他」栏 → 不该收（用户 2026-12-14 人工修正 `Template:东北切蒲英`）。
+
+    人工删掉的 `攻击战`（攻撃戦だ）、`苏维埃进行曲` 都只上了 `NEUTRINO殿堂曲/YouTube投稿`：
+    红链唯一的收录理由是上了殿堂 / 传说页，而「其他」栏写明「收录 Vocawiki 已有条目」；
+    经 `_drop_youtube_hall()` 一退再退，最终只剩「其他」的红链两头都不沾 —— 不收。
+    已有条目的 YouTube 殿堂曲（走分类那条路）照旧退进「其他」，不在此列。
+    """
+    return not song.places or all(rank == RANK_OTHER for rank, _station in song.places)
 
 
 def _fill_place_years(song: VocalistSong, fact: Optional[SongFact],

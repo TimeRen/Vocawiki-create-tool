@@ -935,16 +935,17 @@ class RedLinkHallSongTest(unittest.TestCase):
 
     def test_letter_case_of_the_pv_id_does_not_matter(self):
         work = _work()
-        entries = [vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "YouTube", "2020",
-                                pvs=(("YouTube", "ABCD"),))]
+        entries = [vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "niconico", "2020",
+                                pvs=(("niconico", "SM1"),))]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
                 mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 1, "name": "歌愛ユキ"}]), \
                 mock.patch.object(vt.vocadb, "artist_catalog",
                                   return_value=[{"name": "某曲", "date": "2020-01-01",
                                                  "singers": ("歌愛ユキ",),
-                                                 "pvs": (("Youtube", "abcd"),)}]), \
+                                                 "pvs": (("NicoNicoDouga", "sm1"),)}]), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
+        self.assertEqual([(vt.RANK_HALL, vt.STATION_NICO)], work.songs[0].places)
 
     def test_matched_by_pv_id_and_added(self):
         work = _work()
@@ -1073,8 +1074,15 @@ class RedLinkHallSongTest(unittest.TestCase):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
         self.assertEqual(["青蓝光芒"], [song.title for song in work.songs])
 
-    def test_youtube_only_temple_song_falls_back_to_other(self):
-        """站上不列 YouTube 的殿堂曲（同分类那条路，见 `_drop_youtube_hall()`）。"""
+    def test_youtube_only_temple_red_link_is_not_added(self):
+        """只上了 YouTube 殿堂页的红链**不收**（用户 2026-12-14 人工修正 `Template:东北切蒲英`）。
+
+        `攻击战`（攻撃戦だ）/`苏维埃进行曲` 只上了 `NEUTRINO殿堂曲/YouTube投稿`，被
+        `_drop_youtube_hall()` 一退再退兜进「其他 → 部分YouTube投稿」；人工把这两行删了，
+        因为「其他」栏写明只收 Vocawiki 已有条目、YouTube 殿堂又不列 —— 红链两头都不沾。
+        已有条目的 YouTube 殿堂曲（分类那条路）照旧退进「其他」，见
+        `test_youtube_only_hall_songs_fall_back_to_other`。
+        """
         work = _work()
         entries = [vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "YouTube", "2020",
                                 page="VOCALOID殿堂曲/YouTube投稿/2020年投稿",
@@ -1086,9 +1094,62 @@ class RedLinkHallSongTest(unittest.TestCase):
                                                  "singers": ("歌愛ユキ",),
                                                  "pvs": (("Youtube", "abcd"),)}]), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
+            self.assertEqual(0, vt.fill_red_links_from_vocadb(work, entries))
+        self.assertEqual([], work.songs)
+        self.assertEqual([], work.flags)
+        self.assertIn("只上了 YouTube 殿堂页，站上不列、未收", work.summary)
+
+    def test_youtube_legend_red_link_is_kept(self):
+        """YouTube 的**传说曲**（100 万起）站上是列的 → 红链照收。"""
+        work = _work()
+        entries = [vt.HallEntry("某曲", "某曲", vt.RANK_LEGEND, "YouTube", "2022",
+                                page="VOCALOID传说曲/YouTube投稿/2022年投稿",
+                                pvs=(("YouTube", "abcd"),))]
+        with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 1, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog",
+                                  return_value=[{"name": "某曲", "id": 8, "date": "2022-01-01",
+                                                 "singers": ("歌愛ユキ",),
+                                                 "pvs": (("Youtube", "abcd"),)}]), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
-        self.assertEqual([(vt.RANK_OTHER, vt.STATION_YOUTUBE)], work.songs[0].places)
-        self.assertEqual(vt.OTHER_YOUTUBE, work.songs[0].kind)
+        self.assertEqual([(vt.RANK_LEGEND, vt.STATION_YOUTUBE)], work.songs[0].places)
+        self.assertNotIn("只上了 YouTube 殿堂页", work.summary)
+
+    def test_red_link_keeps_its_niconico_hall_even_with_youtube_hall(self):
+        """同一首红链既上了 niconico 殿堂、又上了 YouTube 殿堂 → 留 niconico 殿堂那条，照收。"""
+        work = _work()
+        entries = [vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "niconico", "2020",
+                                page="VOCALOID殿堂曲/2020年投稿",
+                                pvs=(("niconico", "sm9"),)),
+                   vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "YouTube", "2020",
+                                page="VOCALOID殿堂曲/YouTube投稿/2020年投稿",
+                                pvs=(("YouTube", "abcd"),))]
+        with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 1, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog",
+                                  return_value=[{"name": "某曲", "id": 9, "date": "2020-01-01",
+                                                 "singers": ("歌愛ユキ",),
+                                                 "pvs": (("NicoNicoDouga", "sm9"),
+                                                         ("Youtube", "abcd"))}]), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
+            self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
+        self.assertEqual([(vt.RANK_HALL, vt.STATION_NICO)], work.songs[0].places)
+
+    def test_choral_red_link_only_on_youtube_hall_is_not_added(self):
+        """`|歌手 =` 写着她的红链合唱曲，若只上了 YouTube 殿堂页，同样不收。"""
+        work = _work()
+        entries = [vt.HallEntry("某合唱", "某合唱", vt.RANK_HALL, "YouTube", "2020",
+                                page="NEUTRINO殿堂曲/YouTube投稿",
+                                singer="歌愛ユキ",
+                                pvs=(("YouTube", "abcd"),))]
+        found = {"id": 10, "name": "某合唱", "year": "2020", "date": "2020-01-01",
+                 "singers": ("歌愛ユキ",), "pvs": (("Youtube", "abcd"),)}
+        with mock.patch.object(vt, "vocadb_song", return_value=found), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
+            self.assertEqual(0, vt._add_red_link_choral_songs(work, "歌愛ユキ", entries))
+        self.assertEqual([], work.songs)
+        self.assertIn("合唱红链只上了 YouTube 殿堂页", work.summary)
 
     def test_fill_from_vocadb_runs_the_hall_lookup_too(self):
         """整条链路：`fill_from_vocadb()` 的第三步就是它。"""
@@ -1811,6 +1872,26 @@ class SuperScriptTest(unittest.TestCase):
         same = vt.VocalistWork(name="IA", engine="CeVIO")
         vt.classify(same, [], {"某曲": fact}, ["某曲"])
         self.assertEqual("", same.songs[0].super_engine)     # 与主引擎一样就不用标
+
+    def test_vocaloid_leading_honor_header_gets_no_superscript(self):
+        """题头第一个非主引擎是 VOCALOID 时不标上标。
+
+        那种题头是翻唱里夹着 VOCALOID 版（别人唱的），不是这位歌姬自己的版本拿到的荣誉。
+        实测人工版 `Template:东北切蒲英`：`昏暗City Life` 题头
+        `{{虚拟歌手歌曲荣誉题头|VOCALOID|UTAU|VOICEROID|nrank=1|yrank=2}}` 没有上标，
+        而 `{{…|NEUTRINO|nrank=1}}` 的曲目都标了 `<sup>NEUTRINO</sup>`。
+        """
+        page = "{{虚拟歌手歌曲荣誉题头|VOCALOID|UTAU|VOICEROID|nrank=1|yrank=2}}\n"
+        fact = vt.song_fact("昏暗City Life", page, vocalist="东北切蒲英")
+        self.assertEqual(("VOCALOID", "UTAU", "VOICEROID"), fact.engines)
+        work = vt.VocalistWork(name="东北切蒲英", engine="CeVIO")
+        vt.classify(work, [], {"昏暗City Life": fact}, ["昏暗City Life"])
+        self.assertEqual("", work.songs[0].super_engine)
+        neutrino = vt.song_fact("深红", "{{虚拟歌手歌曲荣誉题头|NEUTRINO|nrank=1}}\n",
+                                vocalist="东北切蒲英")
+        other = vt.VocalistWork(name="东北切蒲英", engine="CeVIO")
+        vt.classify(other, [], {"深红": neutrino}, ["深红"])
+        self.assertEqual("NEUTRINO", other.songs[0].super_engine)
 
     def test_multi_version_page_does_not_add_a_superscript(self):
         """多版本条目的荣誉题头说的往往是另一个版本。
@@ -2902,6 +2983,21 @@ class ThumbinfoFallbackTest(unittest.TestCase):
             self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
                 work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
         thumbinfo.assert_not_called()
+
+    def test_title_is_cleaned_of_credits_and_original_singer(self):
+        """稿件标题里的歌姬标注、说明、原曲歌手不能留在红链的显示名里。
+
+        实测 `キセキ` 的 sm33323972 标题是 `[琴葉茜・葵]　キセキ　[歌うVOICEROID]`，
+        人工版写的是 `[[キセキ]]`；`深紅` 的稿件标题带原曲歌手。
+        """
+        self.assertEqual("キセキ", vt._thumbinfo_song_title(
+            {"title": "[琴葉茜・葵]　キセキ　[歌うVOICEROID]"}))
+        self.assertEqual("深紅", vt._thumbinfo_song_title(self.INFO))
+        self.assertEqual("slight light", vt._thumbinfo_song_title(
+            {"title": "【雪歌ユフ】slight light【オリジナル】"}))
+        self.assertEqual("Magnet", vt._thumbinfo_song_title(
+            {"title": "【UTAU】Magnet【Deon & Mugen】"}))
+        self.assertEqual("", vt._thumbinfo_song_title({}))
 
     def test_latin_names_are_matched_on_word_boundaries(self):
         """`ONE` 不能靠子串匹配 —— `stone` / `Only One` 都会误命中。"""
