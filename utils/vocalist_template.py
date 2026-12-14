@@ -2035,6 +2035,17 @@ def _read_thumbinfo_cache(video_id: str) -> Optional[dict]:
     return info if isinstance(info, dict) else None
 
 
+def _thumbinfo_for_cache(value):
+    """把稿件信息转成 JSON 能存的样子：`datetime` → 字符串（缓存回读与现取的类型一致）。"""
+    if isinstance(value, dict):
+        return {key: _thumbinfo_for_cache(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thumbinfo_for_cache(item) for item in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 def _write_thumbinfo_cache(video_id: str, info: Optional[dict]) -> None:
     path = _thumbinfo_cache_path(video_id)
     if path is None:
@@ -2042,10 +2053,12 @@ def _write_thumbinfo_cache(video_id: str, info: Optional[dict]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"at": time.time(), "info": info}, ensure_ascii=False),
-                             encoding="utf-8")
+        temporary.write_text(
+            json.dumps({"at": time.time(), "info": _thumbinfo_for_cache(info)},
+                       ensure_ascii=False),
+            encoding="utf-8")
         temporary.replace(path)
-    except OSError as e:
+    except (OSError, TypeError, ValueError) as e:      # 缓存写不进去绝不能拖垮生成
         logging.debug("写thumbinfo缓存失败：%s", e)
 
 
@@ -2063,6 +2076,7 @@ def _thumbinfo(video_id: str) -> Optional[dict]:
     except Exception as e:                        # noqa: BLE001 - 站外请求失败不影响生成
         logging.warning("取nicovideo稿件信息失败（%s）：%s", video_id, e)
         info = None
+    info = _thumbinfo_for_cache(info) if isinstance(info, dict) else None
     _write_thumbinfo_cache(video_id, info)
     return info
 

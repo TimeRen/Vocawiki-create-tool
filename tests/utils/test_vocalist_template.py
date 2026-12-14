@@ -4,6 +4,7 @@
 """
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -2850,6 +2851,10 @@ class ThumbinfoFallbackTest(unittest.TestCase):
     INFO = {"id": "sm36410688", "title": "【AIきりたん】深紅 / 島谷ひとみ【カバー】",
             "description": "きりたんに歌ってもらいました", "date_utc8": "2008-12-01"}
 
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="thumbinfo-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
     def _entry(self, video_id="sm36410688"):
         return vt.HallEntry("深红", "深紅", vt.RANK_HALL, vt.STATION_NICO, "2008",
                             page="NEUTRINO殿堂曲/2008年投稿",
@@ -2897,6 +2902,20 @@ class ThumbinfoFallbackTest(unittest.TestCase):
             self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
                 work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
         thumbinfo.assert_not_called()
+
+    def test_cache_serialises_datetimes(self):
+        """`chart_nico.thumbinfo()` 的投稿日期是 `datetime`，缓存不能因此写崩。"""
+        from datetime import datetime
+        work = _work("东北切蒲英")
+        info = {"id": "sm36410688", "title": "【AIきりたん】深紅",
+                "date_utc8": datetime(2008, 12, 1, 0, 0, 0),
+                "length": datetime(2008, 12, 1, 0, 4, 3)}
+        with mock.patch.object(vt, "get_output_path", return_value=str(self.tmp)), \
+                mock.patch.object(vt, "_thumbinfo", return_value=info):
+            vt._write_thumbinfo_cache("sm36410688", info)
+            cached = vt._read_thumbinfo_cache("sm36410688")
+        self.assertEqual("2008-12-01 00:00:00", cached["date_utc8"])   # 存成字符串
+        self.assertIn("深紅", cached["title"])
 
     def test_the_probe_budget_is_shared_across_engines(self):
         """一次生成只查有限首（VOCALOID 殿堂页红链上万条），殿堂页少的引擎先查。"""
