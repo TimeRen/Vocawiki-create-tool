@@ -121,6 +121,33 @@ class WikitextHighlighter(QtGui.QSyntaxHighlighter):
         self.setCurrentBlockState(0)
 
 
+def preview_link_action(url: str, origin: str = "") -> str:
+    """预览里点了链接该去哪儿：`"browser"`（系统浏览器）/ `"in_page"`（页内锚点）/ `"ignore"`。
+
+    预览是 `QWebEngineView.setHtml()` 渲染的（`<base href="{origin}">` 指向站点根）：点条目
+    链接默认会在预览窗口里跳走、把预览内容换掉（用户 2026-12-15：「点击预览中的蓝链时请默认
+    在浏览器里打开」）。所以外链一律交系统浏览器；只有同页 `#锚点`（目录 / 折叠跳转）留在
+    预览里滚动。`javascript:` / `data:` 之类不认的链接不理。
+    """
+    value = str(url or "").strip()
+    if not value:
+        return "ignore"
+    if value.startswith("#"):
+        return "in_page"
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return "ignore"
+    if parsed.scheme not in ("http", "https"):
+        return "ignore"
+    base = urlsplit(str(origin or "").strip())
+    if (base.scheme in ("http", "https") and base.netloc
+            and parsed.netloc == base.netloc
+            and parsed.path in ("", "/", base.path or "/")):
+        return "in_page"                      # 同页锚点（`https://voca.wiki/#…`）
+    return "browser"
+
+
 def build_preview_html(result: Dict[str, Any], origin: str) -> str:
     """照 html 版的 buildDoc()：headhtml 是完整骨架，缺了才自己拼一份。"""
     html = result.get("html") or ""
@@ -1014,6 +1041,7 @@ class SubmitPanel(QtWidgets.QWidget):
                 self.set_status(f"预览失败：{message}", "err")
             return
         origin = (self._context or {}).get("origin") or ""
+        self._preview_origin = origin
         document = build_preview_html(result, origin)
         self._show_preview_html(document)
         cover = result.get("cover")
@@ -1029,6 +1057,9 @@ class SubmitPanel(QtWidgets.QWidget):
         view = self.preview_view
         if view is None:
             return
+        page = view.page()
+        if page is not None and hasattr(page, "set_origin"):
+            page.set_origin(getattr(self, "_preview_origin", ""))
         view.setHtml(document)
         covers = getattr(self, "_preview_covers", None)
         if covers:
@@ -1162,16 +1193,29 @@ class SubmitPanel(QtWidgets.QWidget):
         模板里列到的曲子」，P主模板是它的曲目（`plan_entries()` 两边的形状一样，
         差别只在 P主那边要多传一段当前 wikitext）。
         """
-        planner = getattr(self.api, "plan_entries", None)
+        # 歌姬模板按当前页取名单：在某一年的子页上只列这一年的曲子、只写这一年份的模板
+        # （用户 2026-12-15）；主模板 / 文档页 / 分类页、以及 P主模板都还是全量。
+        planner = getattr(self.api, "replace_entries", None)
+        if not callable(planner):
+            planner = getattr(self.api, "plan_entries", None)
         if not callable(planner) or self._busy:
             return
         text = self.editor.toPlainText()
+        page = str((self._current_page_data() or {}).get("name") or "")
+        self._replace_page = page
         self.set_status("正在核对要把模板写进哪些条目…")
-        self._run_background(lambda: self._plan_replace(planner, text), self._on_replace_plan)
+        self._run_background(lambda: self._plan_replace(planner, text, page),
+                             self._on_replace_plan)
 
     @staticmethod
-    def _plan_replace(planner, text: str) -> Any:
-        """`plan_entries()` 歌姬那边不收参数、P主那边收当前 wikitext —— 两边都叫得上。"""
+    def _plan_replace(planner, text: str, page: str = "") -> Any:
+        """`replace_entries(page)` 收当前页名、`plan_entries(text)` 收当前 wikitext、
+        `plan_entries()` 不收参数 —— 三种都叫得上。"""
+        if page:
+            try:
+                return planner(page)
+            except TypeError:
+                pass
         try:
             return planner(text)
         except TypeError:
@@ -1182,10 +1226,24 @@ class SubmitPanel(QtWidgets.QWidget):
         if not items:
             self.set_status("没有需要替换模板的条目", "warn")
             return
+        # 当前页是年份子页时，只替换这一年的模板；标题 / 提示也写明这一点
+        page_name = str(getattr(self, "_replace_page", "") or "")
+        year = ""
+        for page in self._page_list():
+            if page_name and page.get("name") == page_name and page.get("kind") == "year":
+                year = str(page.get("year") or page_name.rsplit("/", 1)[-1])
+                break
+        if year:
+            header = (f"把「{page_name}」写进这些条目（只写这一年的模板；"
+                      "要写全部年份请切到主模板，或点「全部提交」）")
+            title = f"替换模板（{year}年）"
+        else:
+            header = "把模板写进这些条目（勾选后点下面那个按钮）"
+            title = "替换模板"
         self.set_status(f"共{len(items)}个条目，勾选后点「替换选中条目的模板」")
         self._show_backlink_dialog({
-            "backlinkTitle": "替换模板",
-            "backlinkHeader": "把模板写进这些条目（勾选后点下面那个按钮）",
+            "backlinkTitle": title,
+            "backlinkHeader": header,
             "backlinkAction": "替换选中条目的模板",
             "backlinkDone": "替换完成",
             "backlinkFail": "替换失败",
@@ -1216,6 +1274,10 @@ class SubmitPanel(QtWidgets.QWidget):
             entry = QtWidgets.QListWidgetItem(
                 f"{title}（{detail}）" + ("" if can_fix else skip_note))
             entry.setData(QtCore.Qt.UserRole, title)
+            # 年份页上替换模板时只写这一年份的调用（`calls`）；主模板 / 全量没有这一项
+            calls = item.get("calls")
+            if isinstance(calls, (list, tuple)) and calls:
+                entry.setData(QtCore.Qt.UserRole + 1, [str(call) for call in calls])
             entry.setFlags(entry.flags() | QtCore.Qt.ItemIsUserCheckable)
             entry.setCheckState(QtCore.Qt.Checked if can_fix else QtCore.Qt.Unchecked)
             if not can_fix:
@@ -1253,19 +1315,27 @@ class SubmitPanel(QtWidgets.QWidget):
         counts = {"ok": 0, "failed": 0}
 
         def apply_fix() -> None:
-            titles = [listing.item(row).data(QtCore.Qt.UserRole)
-                      for row in range(listing.count())
-                      if listing.item(row).checkState() == QtCore.Qt.Checked]
-            if not titles:
+            payload: List[Any] = []
+            for row in range(listing.count()):
+                item = listing.item(row)
+                if item.checkState() != QtCore.Qt.Checked:
+                    continue
+                title = item.data(QtCore.Qt.UserRole)
+                calls = item.data(QtCore.Qt.UserRole + 1)
+                if isinstance(calls, (list, tuple)) and calls:
+                    payload.append({"title": title, "calls": [str(call) for call in calls]})
+                else:
+                    payload.append(title)
+            if not payload:
                 status.setText("没有选中任何页面。")
                 return
             apply_button.setEnabled(False)
             log.clear()
             counts["ok"] = counts["failed"] = 0
             progress = _PageProgress(_on_page_done)   # 工作线程 emit → 主线程写日志
-            status.setText(f"正在处理{len(titles)}个页面…")
+            status.setText(f"正在处理{len(payload)}个页面…")
             self._run_background(
-                lambda: self.api.fix_backlinks(json.dumps(titles, ensure_ascii=False),
+                lambda: self.api.fix_backlinks(json.dumps(payload, ensure_ascii=False),
                                                progress.page.emit),
                 lambda res: _on_fixed(res, status, apply_button, log, counts, progress))
 
@@ -1449,6 +1519,43 @@ def _install_preview_menu(view) -> None:
     view.customContextMenuRequested.connect(show)
 
 
+def _preview_page_class(qt_webengine):
+    """预览用的 `QWebEnginePage` 子类：用户点链接时按 `preview_link_action()` 分流。"""
+
+    class _PreviewPage(qt_webengine.QWebEnginePage):
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self._origin = ""
+
+        def set_origin(self, origin: str) -> None:
+            self._origin = str(origin or "")
+
+        def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+            try:
+                target = url.toString()
+            except Exception:                    # noqa: BLE001 - 槽里不往外抛
+                return True
+            try:
+                link_clicked = (nav_type
+                                == qt_webengine.QWebEnginePage.NavigationTypeLinkClicked)
+            except Exception:                    # noqa: BLE001
+                link_clicked = False
+            if not link_clicked:
+                return True                      # setHtml / runJavaScript / 自动跳转都放行
+            action = preview_link_action(target, self._origin)
+            if action == "browser":
+                try:
+                    QtGui.QDesktopServices.openUrl(QtCore.QUrl(target))
+                except Exception as error:       # noqa: BLE001
+                    logging.warning("用浏览器打开预览链接失败（%s）：%s", target, error)
+                return False                     # 别在预览里跳走
+            if action == "in_page":
+                return True
+            return False                         # javascript: / data: 之类不理
+
+    return _PreviewPage
+
+
 def _create_preview_view(parent: QtWidgets.QWidget):
     """有 QtWebEngine 就用它渲染预览，没有就返回 None（界面给「在浏览器里打开预览」）。
 
@@ -1462,5 +1569,9 @@ def _create_preview_view(parent: QtWidgets.QWidget):
         logging.warning("未安装PyQtWebEngine，提交预览改用系统浏览器打开。")
         return None
     view = QtWebEngineWidgets.QWebEngineView(parent)
+    try:
+        view.setPage(_preview_page_class(QtWebEngineWidgets)(view))
+    except Exception as error:               # noqa: BLE001 - 换页面失败也要能预览
+        logging.warning("预览链接拦截没装上（%s），仍按默认方式预览", error)
     _install_preview_menu(view)
     return view

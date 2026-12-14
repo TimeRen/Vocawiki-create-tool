@@ -1381,6 +1381,57 @@ def songbox_body(text: str) -> str:
     return body[1:] if body.startswith("|") else body
 
 
+def title_replacement_names(body: str) -> List[str]:
+    """`{{标题替换}}` 的参数 → 标题候选（`Template:标题替换` 三种写法）。
+
+    * `{{标题替换|标题}}` / `{{标题替换|简|繁|港繁}}`：位置参数就是标题；
+    * `{{标题替换|t=1|标题}}`：`t=1` 是「自动繁简转换」开关，**不是标题** ——
+      实测 `白黑病栋` 写 `{{标题替换|t=1|白黑病栋 -monocrochrome ward-}}`，
+      不跳过它就会把 `t=1|…` 原样当歌名（用户 2026-12-14 报的「白黑病栋为什么标注t=1」）；
+    * `{{标题替换|zh-hans=标题}}` 这类具名参数也是标题。
+
+    `t=…` 以外的参数值都收；返回未清洗的候选（交给 `clean_title()`）。
+    """
+    names: List[str] = []
+    for raw in split_args(str(body or "")):
+        part = raw.strip()
+        if not part:
+            continue
+        key, separator, value = part.partition("=")
+        if separator and re.fullmatch(r"[A-Za-z][\w-]*", key.strip()):
+            if key.strip().lower() == "t":
+                continue                    # 「自动繁简转换」开关，不是标题
+            names.extend(LINE_BREAK_RE.split(value))
+            continue
+        names.extend(LINE_BREAK_RE.split(part))
+    return names
+
+
+def declared_song_raw_names(text: str) -> List[Tuple[str, str]]:
+    """`declared_song_names()` 的原始版：`[(未清洗的那一行原文, 清洗后的名字)]`。
+
+    `_declared_ja()` 要靠**原文**判断哪一行是 `{{lj|…}}` / `{{ruby|…}}` 写出来的日文名
+    （实测 `白黑病栋`：`{{标题替换|t=1|白黑病栋 -monocrochrome ward-}}` 给的是中文标题，
+    `|歌曲名称 = {{lj|白黒病棟 -monocrochrome ward-}}<br />白黑病栋、白黑病房` 里
+    才有日文原名 —— 只拿清洗后的名字就分不出哪条来自 `{{lj|…}}`）。
+    """
+    values: List[str] = []
+    for body in template_calls(text or "", SONG_NAME_TEMPLATE):
+        values.extend(title_replacement_names(body))
+    body = songbox_body(text)
+    if body:
+        for match in SONG_NAME_PARAM_RE.finditer(body):
+            values.extend(LINE_BREAK_RE.split(match.group(1)))
+    pairs: List[Tuple[str, str]] = []
+    seen = set()
+    for value in values:
+        name = clean_title(value)
+        if name and name not in seen:           # 同一个名字可能两处都写着
+            seen.add(name)
+            pairs.append((str(value or ""), name))
+    return pairs
+
+
 def declared_song_names(text: str) -> List[str]:
     """条目**自己声明**的歌名（日文名 / 中文名都可能在这里）。
 
@@ -1393,19 +1444,7 @@ def declared_song_names(text: str) -> List[str]:
     这里不会写 —— 实测搜「マニュア」会搜到「わたしマニュアル」的条目、
     搜「ぽい」会搜到「神っぽいな」的条目，它们自己声明的都不是搜的那个名字。
     """
-    values: List[str] = []
-    for body in template_calls(text or "", SONG_NAME_TEMPLATE):
-        values.extend(LINE_BREAK_RE.split(body))
-    body = songbox_body(text)
-    if body:
-        for match in SONG_NAME_PARAM_RE.finditer(body):
-            values.extend(LINE_BREAK_RE.split(match.group(1)))
-    names: List[str] = []
-    for value in values:
-        name = clean_title(value)
-        if name and name not in names:          # 同一个名字可能两处都写着
-            names.append(name)
-    return names
+    return [name for _raw, name in declared_song_raw_names(text)]
 
 
 def page_is_song_entry(title: str, text: str, ja: str) -> bool:

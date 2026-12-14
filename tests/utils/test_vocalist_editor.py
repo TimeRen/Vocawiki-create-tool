@@ -91,6 +91,44 @@ class AskTest(unittest.TestCase):
             self.assertTrue(ve.ask_other_layout("弗里摩侠"))
 
 
+class YearsTest(unittest.TestCase):
+    """只新建年份子页时问「要建哪些年份」（用户 2026-12-15）。"""
+
+    def test_empty_means_every_year(self):
+        self.assertEqual([], ve.parse_years(""))
+        self.assertEqual([], ve.parse_years("   "))
+
+    def test_years_can_be_separated_in_several_ways(self):
+        self.assertEqual(["2025"], ve.parse_years("2025"))
+        for text in ("2025,2026", "2025，2026", "2025 2026", "2025/2026",
+                     "2025、2026", "2025, 2026 "):
+            self.assertEqual(["2025", "2026"], ve.parse_years(text))
+
+    def test_years_are_deduped_and_keep_input_order(self):
+        self.assertEqual(["2025", "2024"], ve.parse_years("2025,2024,2025"))
+
+    def test_anything_that_is_not_a_year_is_refused(self):
+        for text in ("abc", "25", "20255", "2025,x", "25-26"):
+            with self.assertRaises(ValueError):
+                ve.parse_years(text)
+
+    def test_ask_years_returns_the_parsed_years(self):
+        with mock.patch.object(ve, "prompt_response", return_value="2025, 2026") as ask:
+            self.assertEqual(["2025", "2026"], ve.ask_years("初音未来"))
+        self.assertIn("留空 = 全部年份", ask.call_args[0][0])
+        self.assertIn("2025", ask.call_args[0][0])
+
+    def test_ask_years_validator_accepts_empty_and_years_only(self):
+        with mock.patch.object(ve, "prompt_response", return_value="") as ask:
+            self.assertEqual([], ve.ask_years("初音未来"))
+        check = ask.call_args.kwargs["validity_checker"]
+        self.assertTrue(check(""))
+        self.assertTrue(check("2025"))
+        self.assertTrue(check("2024,2025"))
+        self.assertFalse(check("abc"))
+        self.assertFalse(check("2025;2026"))
+
+
 class MultiPageApiTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -403,6 +441,81 @@ class MultiPageApiTest(unittest.TestCase):
         self.assertFalse(self.api.fix_backlinks("不是 JSON")["ok"])
         self.assertFalse(self.api.fix_backlinks("[]")["ok"])
 
+    def _year_page(self, year: str) -> str:
+        return next(page["name"] for page in self.api.pages()
+                    if page["kind"] == "year" and page["year"] == year)
+
+    def test_replace_entries_on_a_year_page_only_lists_that_years_songs(self):
+        """年份页上点「替换模板」：名单只有这一页列到的曲子、只写这一年的模板（用户 2026-12-15）。"""
+        page = self._year_page("2024")
+        with mock.patch.object(ve.wiki_api, "fetch_pages_text", return_value={
+                "2代目閻魔": "{{VOCALOID Songbox}}\n",
+                "テトリス": "这是专辑页 {{Album Infobox}}"}):
+            entries = {item["title"]: item for item in self.api.replace_entries(page)}
+        self.assertEqual("加入本模板", entries["2代目閻魔"]["kind"])
+        self.assertEqual(1, entries["2代目閻魔"]["count"])
+        self.assertEqual(["重音Teto/2024"], entries["2代目閻魔"]["calls"])
+        self.assertEqual("不是歌曲条目", entries["テトリス"]["kind"])
+        # 歌姬条目、2008 年的旧曲都不该出现在这一年的名单里
+        self.assertNotIn("重音Teto", entries)
+        self.assertNotIn("旧曲", entries)
+
+    def test_replace_entries_on_a_year_page_offers_to_rewrite_an_old_call(self):
+        page = self._year_page("2024")
+        with mock.patch.object(ve.wiki_api, "fetch_pages_text", return_value={
+                "2代目閻魔": "{{重音Teto|collapsed}}\n{{VOCALOID Songbox}}"}):
+            entries = {item["title"]: item for item in self.api.replace_entries(page)}
+        self.assertEqual("改写模板", entries["2代目閻魔"]["kind"])
+        self.assertIn("→ {{重音Teto/2024}}", entries["2代目閻魔"]["note"])
+        self.assertEqual(["重音Teto/2024"], entries["2代目閻魔"]["calls"])
+
+    def test_replace_entries_on_the_main_page_keeps_every_year(self):
+        """主模板 / 文档页上替换模板仍然是全量（歌姬条目 + 各年曲子），每行不带 calls。"""
+        with mock.patch.object(ve.wiki_api, "fetch_pages_text", return_value={
+                "重音Teto": "{{VOCALOID Songbox}}\n{{重音Teto}}",
+                "2代目閻魔": "{{VOCALOID Songbox}}\n",
+                "旧曲": "{{VOCALOID Songbox}}\n"}):
+            entries = {item["title"]: item for item in self.api.replace_entries("Template:重音Teto")}
+        self.assertEqual({"重音Teto", "2代目閻魔", "テトリス", "旧曲"}, set(entries))
+        self.assertTrue(all("calls" not in item for item in entries.values()))
+
+    def test_replace_entries_unknown_page_falls_back_to_the_full_list(self):
+        self.assertEqual([item["title"] for item in self.api.plan_entries()],
+                         [item["title"] for item in self.api.replace_entries("")])
+
+    def test_fix_backlinks_honours_explicit_calls(self):
+        """年份页上替换模板时只写这一年份的调用（即使这首歌跨年，也不写别的年份）。"""
+        self.work.songs[0].places = [("殿堂曲", "niconico"), ("殿堂曲", "YouTube")]
+        self.work.songs[0].place_years = {("殿堂曲", "niconico"): "2023",
+                                          ("殿堂曲", "YouTube"): "2024"}
+        calls = []
+
+        def fake_insert(name, titles, progress=None, call="", position="top",
+                        drop_category="", rewrite=False):
+            calls.append((call, list(titles)))
+            return [{"title": titles[0], "ok": True, "count": 1}]
+
+        payload = [{"title": "2代目閻魔", "calls": ["重音Teto/2024"]}]
+        with mock.patch.object(vt, "insert_into_pages", side_effect=fake_insert):
+            result = self.api.fix_backlinks(json.dumps(payload))
+        self.assertTrue(result["ok"])
+        self.assertEqual([(["重音Teto/2024"], ["2代目閻魔"])], calls)
+
+    def test_fix_backlinks_mixes_plain_titles_and_calls(self):
+        calls = []
+
+        def fake_insert(name, titles, progress=None, call="", position="top",
+                        drop_category="", rewrite=False):
+            calls.append((call, list(titles)))
+            return [{"title": titles[0], "ok": True, "count": 1}]
+
+        payload = [{"title": "2代目閻魔", "calls": ["重音Teto/2024"]}, "重音Teto"]
+        with mock.patch.object(vt, "insert_into_pages", side_effect=fake_insert):
+            self.api.fix_backlinks(json.dumps(payload))
+        got = {tuple(call): titles for call, titles in calls}
+        self.assertEqual(["重音Teto"], got[("重音Teto|nocate=1",)])
+        self.assertEqual(["2代目閻魔"], got[("重音Teto/2024",)])
+
 
 class FlowTest(unittest.TestCase):
     def test_console_mode_writes_every_page(self):
@@ -498,6 +611,7 @@ class FlowTest(unittest.TestCase):
         with mock.patch.object(ve, "ask_name", return_value="初音未来"), \
                 mock.patch.object(ve, "ask_layout",
                                   return_value=ve.LAYOUT_SUBPAGES_ONLY), \
+                mock.patch.object(ve, "ask_years", return_value=[]), \
                 mock.patch.object(ve.wiki_api, "fetch_page_facts",
                                   return_value={"ok": True, "exists": True}), \
                 mock.patch.object(vt, "prepare_work", side_effect=fake_prepare), \
@@ -508,9 +622,84 @@ class FlowTest(unittest.TestCase):
                 mock.patch.object(ui_facade, "status"):
             path = ve.generate_vocalist_template()
         self.assertTrue(seen.get("subpages_only"))
+        self.assertEqual([], seen.get("only_years"))
         self.assertEqual(["0_category.wikitext", "1_year.wikitext", "2_year.wikitext"],
                          sorted(item.name for item in output.iterdir()))
         self.assertEqual(output / "1_year.wikitext", path)
+
+    def test_subpages_only_asks_which_years_and_passes_them_along(self):
+        """「只新建年份子页」时问要建哪些年份，并把答案透传给 prepare_work（用户 2026-12-15）。"""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name)
+        work = _work()
+        work.subpages_only = True
+        seen = {}
+        real_specs = vt.page_specs
+
+        def fake_prepare(name, split, **kwargs):
+            seen.update(kwargs)
+            work.only_years = tuple(kwargs.get("only_years") or ())
+            return work
+
+        def fake_specs(target):
+            specs = real_specs(target)
+            for index, spec in enumerate(specs):
+                spec["file"] = output / f"{index}_{spec['kind']}.wikitext"
+            return specs
+
+        with mock.patch.object(ve, "ask_name", return_value="初音未来"), \
+                mock.patch.object(ve, "ask_layout",
+                                  return_value=ve.LAYOUT_SUBPAGES_ONLY), \
+                mock.patch.object(ve, "ask_years", return_value=["2024"]) as ask_years, \
+                mock.patch.object(ve.wiki_api, "fetch_page_facts",
+                                  return_value={"ok": True, "exists": True}), \
+                mock.patch.object(vt, "prepare_work", side_effect=fake_prepare), \
+                mock.patch.object(vt, "load_existing", side_effect=lambda item: item), \
+                mock.patch.object(vt, "page_specs", side_effect=fake_specs), \
+                mock.patch.object(ui_facade, "is_active", return_value=False), \
+                mock.patch.object(ui_facade, "open_folder"), \
+                mock.patch.object(ui_facade, "status"):
+            ve.generate_vocalist_template()
+        ask_years.assert_called_once_with("初音未来")
+        self.assertEqual(["2024"], seen.get("only_years"))
+        # 只出了 2024 那一年（2008 的旧曲、主模板、文档都不出）
+        self.assertEqual(["0_category.wikitext", "1_year.wikitext"],
+                         sorted(item.name for item in output.iterdir()))
+
+    def test_split_mode_does_not_ask_for_years(self):
+        """「拆成年份子页 + 重写主模板」还是建全部年份，不多问一句。"""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name)
+        work = _work()
+        real_specs = vt.page_specs
+        seen = {}
+
+        def fake_prepare(name, split, **kwargs):
+            seen.update(kwargs)
+            return work
+
+        def fake_specs(target):
+            specs = real_specs(target)
+            for index, spec in enumerate(specs):
+                spec["file"] = output / f"{index}_{spec['kind']}.wikitext"
+            return specs
+
+        with mock.patch.object(ve, "ask_name", return_value="重音Teto"), \
+                mock.patch.object(ve, "ask_layout", return_value=ve.LAYOUT_SPLIT), \
+                mock.patch.object(ve, "ask_years") as ask_years, \
+                mock.patch.object(ve.wiki_api, "fetch_page_facts",
+                                  return_value={"ok": True, "exists": True}), \
+                mock.patch.object(vt, "prepare_work", side_effect=fake_prepare), \
+                mock.patch.object(vt, "load_existing", side_effect=lambda item: item), \
+                mock.patch.object(vt, "page_specs", side_effect=fake_specs), \
+                mock.patch.object(ui_facade, "is_active", return_value=False), \
+                mock.patch.object(ui_facade, "open_folder"), \
+                mock.patch.object(ui_facade, "status"):
+            ve.generate_vocalist_template()
+        ask_years.assert_not_called()
+        self.assertEqual([], seen.get("only_years"))
 
     def test_giving_up_on_the_name_returns_none(self):
         with mock.patch.object(ve, "ask_name", return_value=""), \

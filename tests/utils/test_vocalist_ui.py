@@ -462,6 +462,44 @@ class SubmitMultiPageTest(BasePanelTest):
             # 跳到第一个还能交的页（2010 年那页）
             self.assertEqual(1, self.panel.pages_combo.currentIndex())
 
+    def test_replace_template_on_a_year_page_only_lists_that_year(self):
+        """年份页上点「替换模板」：名单只算这一页的曲子，提示也只写这一年的模板（用户 2026-12-15）。"""
+        entries = [{"title": "嘴唇核子弹", "count": 1, "kind": "加入本模板", "note": "加入本模板",
+                    "calls": ["歌爱雪/2010"]}]
+        with mock.patch.object(self.api, "preview", return_value={"html": "x"}), \
+                mock.patch("utils.wiki_api.origin", return_value="o"), \
+                mock.patch("utils.wiki_api.pages_exist", side_effect=_none_exist), \
+                mock.patch("utils.wiki_api.article_url", return_value="u"), \
+                mock.patch.object(self.api, "replace_entries", return_value=entries) as replace, \
+                mock.patch.object(self.panel, "_show_backlink_dialog") as dialog:
+            self.panel.start({"api": self.api})
+            self.panel.pages_combo.setCurrentIndex(1)      # Template:歌爱雪/2010 那一页
+            self.panel.replace_button.click()
+            self.assertTrue(_pump(lambda: dialog.called))
+        replace.assert_called_once_with("Template:歌爱雪/2010")
+        shown = dialog.call_args[0][0]
+        self.assertIn("只写这一年的模板", shown["backlinkHeader"])
+        self.assertIn("2010", shown["backlinkTitle"])
+        self.assertIn("全部提交", shown["backlinkHeader"])
+
+    def test_replace_template_on_the_main_page_keeps_every_year(self):
+        """主模板上点「替换模板」还是全量名单（不按年份收窄）。"""
+        entries = [{"title": "强风大背头", "count": 1, "kind": "加入本模板", "note": "加入本模板"}]
+        with mock.patch.object(self.api, "preview", return_value={"html": "x"}), \
+                mock.patch("utils.wiki_api.origin", return_value="o"), \
+                mock.patch("utils.wiki_api.pages_exist", side_effect=_none_exist), \
+                mock.patch("utils.wiki_api.article_url", return_value="u"), \
+                mock.patch.object(self.api, "replace_entries", return_value=entries) as replace, \
+                mock.patch.object(self.panel, "_show_backlink_dialog") as dialog:
+            self.panel.start({"api": self.api})
+            self.panel.pages_combo.setCurrentIndex(4)      # Template:歌爱雪 主模板
+            self.panel.replace_button.click()
+            self.assertTrue(_pump(lambda: dialog.called))
+        replace.assert_called_once_with("Template:歌爱雪")
+        shown = dialog.call_args[0][0]
+        self.assertEqual("替换模板", shown["backlinkTitle"])
+        self.assertNotIn("只写这一年的模板", shown["backlinkHeader"])
+
     def test_single_page_api_hides_the_selector(self):
         api = mock.Mock()
         api.get_context.return_value = {
@@ -475,6 +513,25 @@ class SubmitMultiPageTest(BasePanelTest):
                 mock.patch("utils.wiki_api.article_url", return_value="u"):
             self.panel.start({"api": api})
         self.assertTrue(self.panel.pages_row.isHidden())
+
+
+class PreviewLinkTest(TestCase):
+    """预览里点链接：蓝链默认交系统浏览器，同页锚点留在预览里（用户 2026-12-15）。"""
+
+    def test_external_links_open_in_the_browser(self):
+        from utils.ui.submit_panel import preview_link_action
+        self.assertEqual("browser", preview_link_action("https://voca.wiki/初音未来", "https://voca.wiki/"))
+        self.assertEqual("browser", preview_link_action("https://example.com/x", "https://voca.wiki/"))
+
+    def test_same_page_anchor_stays_in_the_preview(self):
+        from utils.ui.submit_panel import preview_link_action
+        self.assertEqual("in_page", preview_link_action("#mw-toc", "https://voca.wiki/"))
+        self.assertEqual("in_page", preview_link_action("https://voca.wiki/#mw-toc", "https://voca.wiki/"))
+
+    def test_unknown_schemes_are_ignored(self):
+        from utils.ui.submit_panel import preview_link_action
+        self.assertEqual("ignore", preview_link_action("javascript:alert(1)", "https://voca.wiki/"))
+        self.assertEqual("ignore", preview_link_action("", "https://voca.wiki/"))
 
 
 if __name__ == "__main__":

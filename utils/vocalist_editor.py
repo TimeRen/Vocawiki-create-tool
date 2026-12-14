@@ -23,6 +23,7 @@
 """
 import json
 import logging
+import re
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -115,6 +116,49 @@ def ask_other_layout(name: str) -> bool:
     return index == 2
 
 
+# 年份输入的写法：「2025」「2025,2026」「2025，2026」「2025 2026」「2025/2026」「2025、2026」
+_YEARS_SPLIT_RE = re.compile(r"[,，、/\s]+")
+_YEAR_PATTERN = re.compile(r"^20\d{2}$")
+
+
+def parse_years(text: str) -> List[str]:
+    """解析「要建哪些年份的模板」的输入 → 年份列表（空 = 全部年份）。
+
+    用户 2026-12-15：「在选择只新建年份子页，不动既有主模板后，可以选择是否只建部分年份的
+    歌姬模板，如果是可以输入要创建的年份模板」。留空 = 全部年份；输入 4 位年份（可多个、
+    用逗号 / 顿号 / 斜线 / 空格分开），按输入顺序去重；非法输入抛 `ValueError`。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    years: List[str] = []
+    for part in _YEARS_SPLIT_RE.split(raw):
+        year = part.strip()
+        if not year:
+            continue
+        if not _YEAR_PATTERN.match(year):
+            raise ValueError(f"「{part}」不是4位年份（例如2025）")
+        if year not in years:
+            years.append(year)
+    return years
+
+
+def ask_years(name: str) -> List[str]:
+    """只新建年份子页时问一句：全部年份，还是只建其中几年（用户 2026-12-15）。"""
+    def check(value: str) -> bool:
+        try:
+            parse_years(value)
+        except ValueError:
+            return False
+        return True
+
+    answer = prompt_response(
+        f"「{name}」要建哪些年份的模板？留空 = 全部年份；只建部分年份就输入年份"
+        "（4位年份，多个用逗号隔开，例如2025或2025,2026）",
+        validity_checker=check)
+    return parse_years(answer)
+
+
 # ============================================================ 提交页的数据侧
 
 class VocalistTemplateApi:
@@ -143,6 +187,7 @@ class VocalistTemplateApi:
         `exists`：维基上已有这一页（未查过是 `None`）；`skipped`：被标成跳过了。
         """
         return [{"name": spec["name"], "file": str(spec["file"]), "kind": spec["kind"],
+                 "year": spec.get("year") or "",
                  "note": spec.get("note") or "",
                  "exists": self.existing(index), "skipped": bool(self._skipped[index])}
                 for index, spec in enumerate(self.specs)]
@@ -453,6 +498,55 @@ class VocalistTemplateApi:
                                 "note": "加入本模板"})
         return entries
 
+    def replace_entries(self, page: str = "") -> List[dict]:
+        """「替换模板」的名单（用户 2026-12-15）：在某一年的模板页上**只列这一年的曲子**，
+        只写这一年份的调用；主模板 / 文档页 / 分类页仍走全量 `plan_entries()`。
+
+        界面在提交页：切到 `Template:<歌姬>/<年份>` 这一页后点「替换模板」，名单就是这一页里
+        列到的曲子，每行带 `calls`（只写 `{{<歌姬>/<年份>}}`）；只有切到主模板或点「全部提交」
+        才添加所有年份的模板。
+        """
+        title = str(page or "").strip()
+        index = next((i for i, spec in enumerate(self.specs)
+                      if spec.get("name") == title and spec.get("kind") == "year"), -1)
+        if index < 0:
+            return self.plan_entries()
+        suffix = title.rsplit("/", 1)[-1]
+        calls = [f"{self.work.name}/{suffix}"]
+        wanted = "、".join(f"{{{{{call}}}}}" for call in calls)
+        titles: List[str] = []
+        for link in vt.template_links(self._texts[index]):
+            if link not in titles:
+                titles.append(link)
+        texts = wiki_api.fetch_pages_text(titles) if titles else {}
+        entries: List[dict] = []
+        for link in titles:
+            body = texts.get(link)
+            state, found = (template_state(body, self.work.name, calls)
+                            if body is not None else ("missing", []))
+            if body is None:
+                entries.append({"title": link, "count": 0, "kind": "条目还没建",
+                                "note": "条目还没建"})
+            elif state == "exact":
+                entries.append({"title": link, "count": 0, "kind": "已有本模板",
+                                "note": "已有本模板"})
+            elif state == "rewritable":
+                entries.append({"title": link, "count": 1, "kind": "改写模板",
+                                "note": f"{found[0]} → {wanted}",
+                                "calls": list(calls)})
+            elif state == "other":
+                entries.append({"title": link, "count": 0,
+                                "kind": "已有本模板（带其它参数）",
+                                "note": "已有本模板，且带其它参数（不动它）"})
+            elif not looks_like_song_page(body):
+                entries.append({"title": link, "count": 0, "kind": "不是歌曲条目",
+                                "note": "看着不像歌曲条目（没有信息框）"})
+            else:
+                entries.append({"title": link, "count": 1, "kind": "加入本模板",
+                                "note": "加入本模板",
+                                "calls": list(calls)})
+        return entries
+
     def _titles(self) -> List[str]:
         """回写名单的标题（歌姬条目 + 不再收录的曲子 + 每一页里列到的曲子，按出现顺序去重）。"""
         titles: List[str] = []
@@ -468,15 +562,33 @@ class VocalistTemplateApi:
         return titles
 
     def fix_backlinks(self, titles_json: str, progress=None) -> dict:
-        """把模板写进选中的条目（`progress` 逐页回调，提交页用它一条一条冒提示）。"""
+        """把模板写进选中的条目（`progress` 逐页回调，提交页用它一条一条冒提示）。
+
+        载荷兼容两种：字符串列表（全量 / 主模板，「替换模板」时写所有年份），以及
+        `{"title": …, "calls": ["歌姬/2025"]}`（年份页上替换模板，只写这一年份那条）。
+        """
         try:
-            titles = json.loads(titles_json or "[]")
+            raw = json.loads(titles_json or "[]")
         except ValueError:
             return {"ok": False, "error": "参数不是合法 JSON"}
-        titles = [str(title).strip() for title in titles if str(title).strip()]
+        titles: List[str] = []
+        calls_by_title: Dict[str, List[str]] = {}
+        for item in raw or []:
+            if isinstance(item, dict):
+                title = str(item.get("title") or "").strip()
+                calls = item.get("calls")
+                if title and isinstance(calls, (list, tuple)) and calls:
+                    wanted = [str(call).strip() for call in calls if str(call).strip()]
+                    if wanted:
+                        calls_by_title[title] = wanted
+            else:
+                title = str(item or "").strip()
+            if title and title not in titles:
+                titles.append(title)
         if not titles:
             return {"ok": False, "error": "没有选中任何条目"}
-        results = vt.insert_into_pages_for(self.work, titles, progress=progress)
+        results = vt.insert_into_pages_for(self.work, titles, progress=progress,
+                                           calls_by_title=calls_by_title or None)
         changed = sum(1 for item in results if item.get("ok") and item.get("count"))
         skipped = [item for item in results if not (item.get("ok") and item.get("count"))]
         message = f"已把模板写进 {changed} 个条目"
@@ -541,11 +653,14 @@ def generate_vocalist_template() -> Optional[Path]:
     split = layout != LAYOUT_ONE_PAGE
     # 「其他」栏怎么排只在「不拆」时才有意义（拆分时每页的年份已经固定）
     other_years = ask_other_layout(bare) if not split else False
+    # 只新建年份子页时可以只建其中几年（用户 2026-12-15）：留空 = 全部年份
+    only_years = ask_years(bare) if layout == LAYOUT_SUBPAGES_ONLY else []
     ui.status(f"正在抓「{bare}」的曲目（分类 + 引擎殿堂页 + 歌曲条目），会慢一点…")
     try:
         work = vt.prepare_work(bare, split,
                                subpages_only=(layout == LAYOUT_SUBPAGES_ONLY),
-                               other_years=other_years, progress=ui.status)
+                               other_years=other_years, progress=ui.status,
+                               only_years=only_years)
     except ValueError as error:
         logging.error("生成歌姬模板失败：%s", error)
         ui.status(f"生成歌姬模板失败：{error}")
@@ -589,5 +704,6 @@ def generate_vocalist_template() -> Optional[Path]:
 
 
 __all__ = ["VocalistTemplateApi", "generate_vocalist_template", "ask_name", "ask_layout",
-           "ask_other_layout", "template_title", "bare_template_name", "DEFAULT_SUMMARY",
+           "ask_other_layout", "ask_years", "parse_years", "template_title",
+           "bare_template_name", "DEFAULT_SUMMARY",
            "LAYOUT_SPLIT", "LAYOUT_SUBPAGES_ONLY", "LAYOUT_ONE_PAGE"]

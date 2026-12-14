@@ -75,7 +75,8 @@ from utils.helpers import http_get
 from utils.name_converter import (engine_names, get_engine, name_to_cat, strip_voice_bank,
                                   vocaloid_names)
 from utils.producer_template import (DEFAULT_STYLES, POSITION_AFTER_PRODUCER,
-                                     clean_title, declared_song_names, insert_into_pages,
+                                     clean_title, declared_song_names,
+                                     declared_song_raw_names, insert_into_pages,
                                      remove_template_from_pages, style_params)
 from utils.string import group_number, safe_filename, title_match_key
 
@@ -124,8 +125,8 @@ STATION_ALIASES: Dict[str, str] = {
 }
 # 信息框里的站点 ID 参数（`|nnd_id` / `|yt_id` / `|bb_id`；`投稿 =` 里的 card 用 yt/bb）
 STATION_ID_PARAMS: Tuple[Tuple[str, str], ...] = (
-    ("nnd_id", STATION_NICO), ("nn_id", STATION_NICO), ("yt_id", STATION_YOUTUBE),
-    ("bb_id", STATION_BILIBILI),
+    ("nnd_id", STATION_NICO), ("nn_id", STATION_NICO), ("nc_id", STATION_NICO),
+    ("yt_id", STATION_YOUTUBE), ("bb_id", STATION_BILIBILI),
 )
 # 信息框里的投稿**日期**参数前缀 → 站点（`|nnd_date = 2012-04-11`、`|yt_date = 2013-01-07`）。
 # ⚠️ 「一个站一年」：`六兆年零一夜的故事` nico 2012-04-11 / YouTube 2013-01-07，站上
@@ -241,7 +242,29 @@ YEAR_GROUP_RE = re.compile(r"^(\d{4})\s*年$")
 # 模板里标「翻唱」的记号：`…]]*` / `…}}*`
 COVER_MARK_RE = re.compile(r"(?:\]\]|\}\})\s*\*")
 # 殿堂页里标「翻唱」的写法：`[[凤仙花]](翻)` / `{{假链|…}} (翻)`
-HALL_COVER_RE = re.compile(r"(?:\]\]|\}\})\s*\(翻\)")
+# ⚠️ 站上还会套 `-{…}-`（防繁简转换）：`|曲目 = -{[[初音ミクがやってこない愛のテーマ]]}-(翻)`
+# —— `]]` 后面多了一个 `}-`，旧正则认不出，翻唱曲就漏了 `*`（用户 2026-12-14 报的）。
+HALL_COVER_RE = re.compile(r"(?:\]\]|\}\}|-)\s*\(翻\)")
+# 殿堂页的色标（`|color = #D80000` / `|First color = #39C5BB |Second color = #D80000`）：
+# 标的是**这条记录属于谁**（MEIKO = #D80000；灰色 #777777 表示多人合唱，靠注释里的名单认）。
+# 「其他歌姬色标的红链」不该补进这位歌姬的模板（用户 2026-12-15：`初音ミクが来ないので
+# スネています` 色标 #39C5BB 却被 VocaDB 的 and 声部核成了 MEIKO 的殿堂曲）。
+HALL_COLOR_PARAM_RE = re.compile(
+    r"\|\s*(?:(?:First|Second)\s+)?color\s*=\s*#?(?P<color>[0-9A-Fa-f]{3,8})"
+    r"(?:\s*<!--(?P<note>.*?)-->)?", re.IGNORECASE)
+HALL_GREY_COLORS = frozenset(("777777", "777", "888888", "888", "999999", "999",
+                              "AAAAAA", "AAAA"))
+# 殿堂页里「稿件被删除 / 非公开」的写法和说明：站上**没有** `<del>`（实测 0 处），
+# 而是把说明挂在 `曲目` 或 `投稿日期` 行尾的 `<ref>…删除…</ref>` 里（用户 2026-12-15：
+# 有人反馈「MEIKO删稿的情况比luka严重」；`Template:巡音流歌/2009` 等用 `<del>曲目</del>`）。
+HALL_DELETED_REF_RE = re.compile(r"<ref[^>]*>(.*?)</ref>", re.IGNORECASE | re.DOTALL)
+HALL_DELETED_WORDS = ("删除", "削除", "非公开", "非公開", "注销", "銷除", "私人",
+                      "非公開", "deleted", "private")
+HALL_NOT_DELETED_WORDS = ("未被删除", "没有删除", "未删除", "没删除", "未削除",
+                          "不删除", "未删除")
+# 殿堂记录 `投稿日期` / `投稿时间`：`2007-11-28 06:09`（2007 年那批写 `投稿日期`，
+# 2008 起写 `投稿时间`；人工模板的注释就是照它写 `<!--11-28 06:09-->`）。
+HALL_DATE_KEYS = ("投稿日期", "投稿时间")
 # 殿堂页里「无法收录」的写法：`{{假链|条目名|理由}}`
 FAKE_LINK_RE = re.compile(r"\{\{\s*假链\s*\|([^|}\n]*)\|?([^|}\n]*)\}\}")
 # 殿堂页 / `Song Honor` 里的歌姬名（niconico 那些 `Temple Song` 没有这个参数）。
@@ -303,10 +326,24 @@ class HallEntry:
     # `[(站点, 编号)]`。niconico 的 `{{Temple Song}}` **不给歌姬**，红链曲子只能靠这个编号
     # 去 VocaDB 认（见 `fill_red_links_from_vocadb()`，用户 2026-10-12）。
     pvs: Tuple[Tuple[str, str], ...] = ()
+    # 殿堂页上写的投稿时间（`|投稿日期` / `|投稿时间`：`2007-11-28 06:09`）——
+    # 殿堂 / 传说曲的注释日期以它为准（条目信息框里的日期常常是最早那个原版日期）。
+    date: str = ""
+    # 这条记录在殿堂页上的色标（`|color = #D80000` / `|First color` / `|Second color`，大写）。
+    colors: Tuple[str, ...] = ()
+    # 色标旁边注释里写的歌姬名单（`<!-- KAITO、初音未来、MEIKO -->`）。
+    color_note: str = ""
+    # 这条记录的稿件被删除 / 非公开（殿堂页 `<ref>…删除…</ref>`）。
+    deleted: bool = False
 
     @property
     def level(self) -> int:
         return RANK_LEVELS.get(self.rank, 1)
+
+    @property
+    def color(self) -> str:
+        """第一个色标（兼容旧代码：`entry.color`）。"""
+        return self.colors[0] if self.colors else ""
 
 
 @dataclass
@@ -402,6 +439,11 @@ class SongFact:
     # 每个 Songbox 版本的明细（演唱者 / PV 编号 / 日期）：多版本条目里用来判断
     # 「殿堂页的荣誉记录是哪一版拿的」（用户 2026-12-13 报的 miki 翻唱曲）
     versions: Tuple[SongVersion, ...] = ()
+    # 条目的 Songbox 卡片里标了 `class=deleted` 的稿件（`{{VOCALOID Songbox/card|nnd|sm…|日期|…|class=deleted}}`）
+    # —— 站上「被删除 / 非公开」的入库证据（用户 2026-12-15：Luka 模板用 `<del>` 标删稿）
+    deleted_pvs: Tuple[str, ...] = ()
+    # 这条目有删稿 / 非公开版本 → 模板里整条用 `<del>…</del>` 包起来
+    deleted: bool = False
 
     @property
     def years(self) -> Tuple[str, ...]:
@@ -664,11 +706,19 @@ class VocalistWork:
     # 用户 2026-09-30：「平铺和按年份分层都行，可以给出选项让我选择」→ 不拆时问一句。
     # 只影响不分年份的主模板；年份子页里年份已经固定，再分层没意义。
     other_years: bool = False
+    # **只建其中几年的年份子页**（「只新建年份子页、不动既有主模板」时用户 2026-12-15 要的
+    # 「可以选择是否只建部分年份的歌姬模板」）：空 = 全部年份（照旧），非空就只生成这些年份的
+    # `Template:<歌姬>/<年份>` 子页。存的是用户输入的年份（`2007` 这种），比较时按
+    # `page_year()` 归一（合并页 `2021及以前` 也能写 2021 命中）。
+    only_years: Tuple[str, ...] = ()
     summary: str = ""                           # 抓取过程的一句话统计（界面显示）
     flags: List[dict] = field(default_factory=list)   # 需要人工复核的项
     # 歌唱栏（信息框 `|演唱 =`）里认不出这位歌姬的翻唱曲：**整首不收**（用户 2026-10-01）。
     # 既有模板 / 既有年份子页里也**不能**再按「以模板为准」把它们搬回来。
     skipped_covers: List[str] = field(default_factory=list)
+    # 这位歌姬在殿堂页上的色标（`#D80000` 这种；从自己曲子的单色记录反推，不写死色表）：
+    # 红链判定「这条记录是不是她的」用（见 `_hall_entry_belongs()`）
+    hall_colors: Tuple[str, ...] = ()
 
     @property
     def page_name(self) -> str:
@@ -692,8 +742,10 @@ class VocalistWork:
                             existing_pages=dict(self.existing_pages),
                             merge_until=self.merge_until,
                             subpages_only=self.subpages_only, other_years=self.other_years,
+                            only_years=tuple(self.only_years),
                             summary=self.summary, flags=[dict(flag) for flag in self.flags],
-                            skipped_covers=list(self.skipped_covers))
+                            skipped_covers=list(self.skipped_covers),
+                            hall_colors=tuple(self.hall_colors))
 
     def years(self) -> List[str]:
         """**真的要生成的**年份页（从早到晚）—— 拆分子页时只生成这些。
@@ -798,6 +850,55 @@ def parse_hall_title(title: str, redirect_to: str = "") -> Optional[dict]:
             "year": match.group("year") or ""}
 
 
+def _hall_date(block: str) -> str:
+    """一条殿堂记录的投稿时间 → `'YYYY-MM-DD HH:MM'`（没写时刻就 `'YYYY-MM-DD'`）。"""
+    for key in HALL_DATE_KEYS:
+        match = re.search(r"\|\s*" + key + r"\s*=\s*([^\n|]*)", block, re.IGNORECASE)
+        if not match:
+            continue
+        value = match.group(1).split("<ref")[0]
+        date = DATE_RE.search(value)
+        if not date:
+            continue
+        text = f"{int(date.group(1)):04d}-{int(date.group(2)):02d}-{int(date.group(3)):02d}"
+        clock = re.search(r"(\d{1,2}):(\d{2})", value[date.end():])
+        if clock:
+            text += f" {int(clock.group(1)):02d}:{clock.group(2)}"
+        return text
+    return ""
+
+
+def _hall_colors(block: str) -> Tuple[Tuple[str, ...], str]:
+    """殿堂记录的色标与色标旁注释里的歌姬名单 → `(colors, color_note)`。"""
+    colors: List[str] = []
+    note = ""
+    for match in HALL_COLOR_PARAM_RE.finditer(block or ""):
+        color = str(match.group("color") or "").upper()
+        if color and color not in colors:
+            colors.append(color)
+        text = str(match.group("note") or "").strip()
+        if text and not note:
+            note = text
+    return tuple(colors), note
+
+
+def _hall_deleted(block: str) -> bool:
+    """这条殿堂记录是不是「稿件被删除 / 非公开」的证据（`<ref>…</ref>` 里的说明）。
+
+    站上殿堂页**不用** `<del>`（实测 0 处），而是把说明挂在 `曲目` 或 `投稿日期` 行尾：
+    `<ref>原稿（sm476733）由于与其关联的账号注销而删除。</ref>`。翻唱 / 合唱曲里
+    「原曲已删、翻唱还在」很常见，所以得**按记录**判（再并上条目信息框里的 `class=deleted`）。
+    """
+    raw = str(block or "")
+    for match in HALL_DELETED_REF_RE.finditer(raw):
+        text = match.group(1)
+        if any(word in text for word in HALL_NOT_DELETED_WORDS):
+            continue
+        if any(word in text for word in HALL_DELETED_WORDS):
+            return True
+    return "<del>" in raw.lower()
+
+
 def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEntry]:
     """一个殿堂 / 传说 / 神话页面里的所有歌 → `HallEntry` 列表。
 
@@ -857,12 +958,15 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
         if not target:
             continue
         singer = HALL_SINGER_RE.search(block)
+        colors, color_note = _hall_colors(block)
         entries.append(HallEntry(title=target, ja=ja or target,
                                  rank=LEVEL_TITLES.get(level, RANK_HALL),
                                  station=info["station"], year=info["year"], page=title,
                                  cover=cover, unlinked=bool(fake),
                                  singer=clean_title(singer.group(1)) if singer else "",
-                                 pvs=_hall_videos(block)))
+                                 pvs=_hall_videos(block),
+                                 date=_hall_date(block), colors=colors,
+                                 color_note=color_note, deleted=_hall_deleted(block)))
     return entries
 
 
@@ -1222,9 +1326,9 @@ def _declared_ja(text: str) -> str:
     `|歌曲名称 = '''{{lj|如月アテンション}}'''(如月Attention/如月专注)<br />…` ——
     不收拾就成了 `如月アテンション(如月Attention/如月专注)`（用户 2026-10-01 要求去掉）。
     """
-    names = declared_song_names(text)
+    pairs = declared_song_raw_names(text)
     cleaned: List[Tuple[str, str]] = []          # (收拾干净的名字, 原文)
-    for name in names:
+    for origin, name in pairs:
         raw = str(name or "")
         # `'''夜咄ディセイブ'''/夜咄Deceive/夜谈欺骗` —— 站上把**日文名**写在最前面，后面用 `/`
         # 接别名与中文名（实测 `夜谈欺骗`；`俄罗斯套娃` 写的是 `マトリョシカ/Matryoshka`）。
@@ -1249,7 +1353,7 @@ def _declared_ja(text: str) -> str:
                 break
             value = clean_title(match.group(1)).strip()
         if value:
-            cleaned.append((value, raw))
+            cleaned.append((value, str(origin or raw)))
     # 分两轮挑「日文原名」：
     #   ①**真带假名**的那条（`キミノ・・・／SAKURA`）；
     #   ②其次是 raw 里明说 `{{lj|…}}` / `{{ruby|…}}` / `{{lang|ja|…}}` 的那条。
@@ -1443,6 +1547,8 @@ def song_fact(title: str, text: Optional[str], ja_hint: str = "",
     fact.album_singers = _album_only_singers(text)   # 只挂在精选碟 / 专辑上的那些
     fact.versions = tuple(song_versions(text))
     fact.multi_version = len(fact.versions) > 1
+    fact.deleted_pvs = _deleted_videos(text)
+    fact.deleted = bool(fact.deleted_pvs) or _has_deleted_card(text)
     # 条目的「== 二次创作 ==」段落里点到这位歌姬了吗（信息框认不出她时靠这条定收不收）
     fact.secondary = secondary_has_singer(text, vocalist)
     # 专辑曲：信息框写了「收录专辑」但**一个投稿 ID 都没有**（实测 `八十八键的宇宙`、
@@ -1462,6 +1568,28 @@ def _card_site(params: str) -> str:
         if station:
             return station
     return ""
+
+
+def _has_deleted_card(text: str) -> bool:
+    """条目里有没有 `class=deleted` 的 Songbox 卡片（被删除 / 非公开的版本）。"""
+    for params in SONGBOX_CARD_RE.findall(str(text or "")):
+        if "class=deleted" in params.lower().replace(" ", ""):
+            return True
+    return False
+
+
+def _deleted_videos(text: str) -> Tuple[str, ...]:
+    """条目里 `class=deleted` 卡片上的稿件编号（删稿 / 非公开的 PV）。"""
+    found: List[str] = []
+    for params in SONGBOX_CARD_RE.findall(str(text or "")):
+        if "class=deleted" not in params.lower().replace(" ", ""):
+            continue
+        for part in [piece.strip() for piece in params.split("|")]:
+            if part.lower().startswith("class=") or part.isdigit():
+                continue
+            if re.fullmatch(r"[A-Za-z0-9_-]{6,}", part) and part not in found:
+                found.append(part)
+    return tuple(found)
 
 
 def fetch_song_facts(titles: Sequence[str], progress=None,
@@ -1560,6 +1688,73 @@ def _downgrade_version_honor(song: VocalistSong, fact: Optional[SongFact],
     return True
 
 
+def _version_hall_entries(fact: Optional[SongFact],
+                          entries: Sequence[HallEntry]
+                          ) -> List[Tuple[SongVersion, List[HallEntry]]]:
+    """多版本条目：按「版本」把殿堂记录分开 → `[(版本, 它自己的记录)]`。
+
+    实测 `卑怯战队UROTANDA`（MEIKO）：原版 2007 传说（sm1639267）、五人版 2008 殿堂
+    （sm2129043 / sm2530468）、神威版 2008 殿堂翻唱（sm4666952）。整页第一个荣誉题头
+    只说得清其中一个版本 —— 按版本拆开各写一条（用户 2026-12-15 报的「五人版明明没有
+    传说却算进了 MEIKO 模板 07 年的传说曲」）。只有 ≥2 个版本各命中记录时才拆。
+    """
+    if fact is None or not entries:
+        return []
+    pairs: List[Tuple[SongVersion, List[HallEntry]]] = []
+    for version in fact.versions:
+        if not version.pvs:
+            continue
+        wanted = {(str(station).strip().lower(), str(pv).strip().lower())
+                  for station, pv in version.pvs if str(pv).strip()}
+        matched = [entry for entry in entries if set(_entry_videos(entry)) & wanted]
+        if matched:
+            pairs.append((version, matched))
+    return pairs
+
+
+def _song_hall_date(entries: Sequence[HallEntry]) -> str:
+    """殿堂 / 传说曲的注释日期：取「最高档、同档最早」那页记录上的 `投稿日期 / 投稿时间`。
+
+    站上人工模板就按这个填（`Template:KAITO/2007`：`<!--11-28 06:09-->` 是传说页的
+    2007-11-28 06:09、不是信息框最早的 11-23；`Template:巡音流歌` 同）。实测 `星间飞行`：
+    2008 殿堂页两条记录（sm3134513 04-29、sm3995696 07-18），要取她那一版 sm3995696 的
+    07-18 04:54；`六兆年と一夜物語` 2007 殿堂 + 2019 YouTube 传说 → 取 2007 的殿堂时间。
+    """
+    candidates = [entry for entry in entries if entry.date]
+    if not candidates:
+        return ""
+    best = min(candidates, key=lambda entry: (entry.year, -entry.level, entry.date))
+    return best.date
+
+
+def _hall_entry_belongs(entry: HallEntry, name: str,
+                        own_colors: Sequence[str] = ()) -> bool:
+    """这条殿堂记录是不是「这位歌姬唱的」（只读色标 / `|歌手 =` / 注释名单，不联网）。
+
+    站上殿堂页用色标标归属：自己的单色（MEIKO `#D80000`、初音未来 `#39C5BB`）、灰色
+    `#777777` + `<!-- KAITO、初音未来、MEIKO -->` 注释、`|First color`/`|Second color`
+    双色合唱。实测 `初音ミクが来ないのでスネています` 色标 `#39C5BB`（初音未来的），可
+    VocaDB 里 MEIKO 是和声 —— 仅凭 VocaDB 会把别人的歌补进 MEIKO 模板（用户 2026-12-15
+    总表比对）。拿不到这位歌姬的色表（`own_colors` 为空）时照旧放行，免得误伤其它歌姬。
+    """
+    name = str(name or "").strip()
+    singers = _hall_singers(entry.singer)
+    if singers:
+        return _singer_matches(singers, name)
+    note = _hall_singers(entry.color_note)
+    if note:
+        return _singer_matches(note, name)
+    if not entry.colors:
+        return True
+    if any(str(color).strip().upper() in HALL_GREY_COLORS for color in entry.colors):
+        return True
+    mine = {str(color).strip().upper() for color in own_colors or ()
+            if str(color).strip() and str(color).strip().upper() not in HALL_GREY_COLORS}
+    if mine:
+        return any(str(color).strip().upper() in mine for color in entry.colors)
+    return True
+
+
 def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
              facts: Dict[str, SongFact], titles: Sequence[str]) -> None:
     """把分类里的曲子分到各栏各站点，写进 `work.songs` 与 `work.flags`。
@@ -1575,6 +1770,8 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
     by_title: Dict[str, List[HallEntry]] = {}
     by_ja: Dict[str, List[HallEntry]] = {}
     skipped_albums: List[str] = []
+    own_colors: List[str] = []
+    color_counts: Dict[str, int] = {}
     for entry in hall_entries:
         by_title.setdefault(entry.title, []).append(entry)
         if entry.ja:
@@ -1625,13 +1822,79 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
             song.album_credit = True
             own_version = False
         song.own_version = own_version
+        song.deleted = bool(fact and fact.deleted)
+        # 这位歌姬殿堂页上的色标（单色且非灰，从自己的曲子里反推）—— 红链判定归属用。
+        # ⚠️ 不能「见到就收」：分类里有些歌是「别人的色标、她主唱 / 和声」（实测
+        # `初音ミクが来ないのでスネています` 色标 `#39C5BB` 是初音未来的），全收会把别人的
+        # 颜色也当她的 → 红链归属判定放行别人的歌。最后取**出现次数最多**的那个当她的主色
+        # （MEIKO 实测 `#D80000` 出现最多；只在至少出现 2 次时认）。
+        if own_version:
+            for entry in entries:
+                if len(entry.colors) == 1 and entry.colors[0] not in HALL_GREY_COLORS:
+                    color = entry.colors[0]
+                    color_counts[color] = color_counts.get(color, 0) + 1
+        # 多版本条目：同一首歌在不同年份 / 殿堂页各有自己的记录（`卑怯战队UROTANDA`：原版
+        # 2007 传说、五人版 2008 殿堂、神威版 2008 殿堂翻唱）。整页第一个荣誉题头只说得清
+        # 其中一个版本 —— 按「版本 × 它自己的殿堂记录」各写一条（用户 2026-12-15 报的
+        # 「五人版明明没有传说却算进了 MEIKO 模板 07 年的传说曲」）。不走题头覆盖 / 上标 /
+        # `_downgrade_version_honor()`（那条是「荣誉只属于别的版本」时的另一套处理）。
+        version_pairs = (_version_hall_entries(fact, entries)
+                         if fact is not None and own_version else [])
+        if fact is not None and fact.multi_version and own_version \
+                and len(version_pairs) >= 2:
+            for version, version_entries in version_pairs:
+                if not _singer_matches(version.singers, work.name):
+                    continue
+                extra = VocalistSong(title=title, ja=ja, page_exists=bool(fact.exists))
+                extra.own_version = True
+                extra.deleted = any(entry.deleted for entry in version_entries)
+                _fill_from_hall(extra, version_entries)
+                extra.cover = any(entry.cover for entry in version_entries)
+                extra.date = (_song_hall_date(version_entries)
+                              or version.date or fact.date)
+                if version.year:
+                    extra.year = version.year
+                    extra.years = sorted({*extra.years, version.year})
+                _drop_youtube_hall(extra, fact, version_entries)
+                _fill_place_years(extra, fact, prefer_station_dates=False)
+                if version.year:
+                    extra.year = version.year
+                _flag_song(extra, fact)
+                if extra.flag and len(work.flags) < MAX_FLAGS:
+                    work.flags.append({"title": extra.title, "ja": extra.ja,
+                                       "reason": extra.flag, "rank": extra.rank,
+                                       "station": "、".join(extra.all_stations),
+                                       "year": extra.year})
+                work.songs.append(extra)
+            continue
         # 「演唱」栏里认不出她，但条目的「二次创作」段落里点到她 → 收，链接挂 `#二次创作`
         song.secondary = bool(fact and fact.secondary)
         if song.secondary and not own_version:
             song.anchor = SECONDARY_ANCHOR
-        if not own_version and any(entry.cover for entry in entries):
+        # 她自己那一版的殿堂记录（按 PV 编号相交）：本人版本的翻唱记号、注释日期都看它
+        own_entries: List[HallEntry] = []
+        if own_version and fact is not None and fact.versions:
+            own_videos = {(str(station).strip().lower(), str(pv).strip().lower())
+                          for version in fact.versions
+                          if _singer_matches(version.singers, work.name)
+                          for station, pv in version.pvs if str(pv).strip()}
+            own_entries = [entry for entry in entries
+                           if set(_entry_videos(entry)) & own_videos]
+        if own_version and own_entries:
+            # 本人版本自己的殿堂记录带 `(翻)` → 也标 `*`（`星间飞行/斜向上P`：殿堂页写
+            # `[[星间飞行/斜向上P|星间飞行]](翻)`；旧代码只认「非本人版本」那条路，
+            # 这条 2008-07-18 的殿堂曲一直没有 `*`，用户 2026-12-14 报的）
+            if any(entry.cover for entry in own_entries):
+                song.cover = True
+        elif not own_version and any(entry.cover for entry in entries):
             song.cover = True
         _fill_from_hall(song, entries)
+        # 殿堂 / 传说曲的注释日期按殿堂页记录写（`星间飞行` 07-18 04:54 而不是信息框的
+        # 11-23；`卑怯` 11-28 06:09 而不是 11-23）——「其他」栏的曲子仍用条目日期
+        if own_version:
+            hall_date = _song_hall_date(own_entries or entries)
+            if hall_date:
+                song.date = hall_date
         if not song.places:
             _fill_other(song, fact, entries)
         _apply_honor_header(song, fact)          # ★ 条目自己的荣誉题头优先（用户 2026-09-30）
@@ -1658,6 +1921,13 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
         work.songs.append(song)
+    if color_counts:
+        ranked = sorted(color_counts.items(), key=lambda item: (-item[1], item[0]))
+        if ranked[0][1] >= 2:
+            own_colors = [ranked[0][0]]
+            logging.info("殿堂页色标：%s的主色按出现次数取#%s（%d次）",
+                         work.name, own_colors[0], ranked[0][1])
+    work.hall_colors = tuple(own_colors)
     if skipped_albums:
         logging.info("只收在专辑里的曲子%d首没有写进模板：%s",
                      len(skipped_albums), "、".join(skipped_albums))
@@ -1858,9 +2128,12 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
         return 0
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
+    own_colors = tuple(getattr(work, "hall_colors", ()) or ())
     buckets: Dict[str, List[HallEntry]] = {}
     for entry in hall_entries:
         if name not in _hall_singers(entry.singer):
+            continue
+        if not _hall_entry_belongs(entry, name, own_colors):
             continue
         if entry.title in known or (entry.ja and entry.ja in known):
             continue
@@ -1880,7 +2153,9 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
             continue                          # VocaDB 上歌姬名单里没有这位歌姬
         song = VocalistSong(title=title, ja=entries[0].ja or title,
                             year=found.get("year") or entries[0].year,
-                            date=found.get("date", ""), page_exists=False,
+                            date=_song_hall_date(entries) or found.get("date", ""),
+                            page_exists=False,
+                            deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（合唱，VocaDB 核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)   # YouTube 上的殿堂曲站上不列（同分类那条路）
@@ -2166,6 +2441,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     name = str(work.name or "").strip()
     if (not full and not limit) or not name:
         return 0
+    own_colors = tuple(getattr(work, "hall_colors", ()) or ())
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
     buckets: Dict[str, List[HallEntry]] = {}
@@ -2202,16 +2478,16 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         logging.warning("读VocaDB上「%s」的曲库失败（%s），红链殿堂 / 传说曲这一步跳过",
                         name, error)
         songs = []
-    if not songs:
-        return _fill_red_links_from_thumbinfo(work, buckets, set(), name, artists, progress)
+    matched: List[Tuple[str, List[HallEntry], dict]] = []
     by_pv: Dict[Tuple[str, str], dict] = {}
     for song in songs:
         for video in _vocadb_videos(song.get("pvs") or ()):
             by_pv.setdefault(video, song)
-    matched: List[Tuple[str, List[HallEntry], dict]] = []
     for title, entries in buckets.items():
         hits: List[Tuple[HallEntry, dict]] = []
         for entry in entries:
+            if not _hall_entry_belongs(entry, name, own_colors):
+                continue                      # 色标是别位歌姬的（实测 初音ミクが来ない…）
             hit = next((by_pv[video] for video in _entry_videos(entry) if video in by_pv), None)
             if hit is not None and _singer_matches(hit.get("singers") or (), name):
                 hits.append((entry, hit))
@@ -2221,10 +2497,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         # 别位歌姬的翻版（实测 `强风大背头` 有 KAITO / 音街鳗 / 初音未来 好几个），
         # 拿它们定位置就写错了 —— 这里每条记录都有 PV 为证，是这位歌姬自己的版本。
         matched.append((title, [entry for entry, _hit in hits], hits[0][1]))
-    if not matched:
-        # VocaDB 一条都没核出来 → 还有 nicovideo 稿件信息这条路（东北切蒲英的翻唱稿）
-        return _fill_red_links_from_thumbinfo(work, buckets, set(), name, artists, progress)
-    exists = _pages_exist_loose([title for title, _entries, _hit in matched])
+    exists = _pages_exist_loose([title for title, _entries, _hit in matched]) if matched else {}
     added = 0
     skipped_other = 0                 # 红链只上了 YouTube 殿堂页 → 兜进「其他」也不收
     used: Dict[object, str] = {}      # VocaDB 曲目 id → 已经补进来的标题（同曲不同名时去重）
@@ -2245,8 +2518,10 @@ def fill_red_links_from_vocadb(work: VocalistWork,
             continue
         song = VocalistSong(title=title, ja=ja,
                             year=entries[0].year or str(found.get("date") or "")[:4],
-                            date=str(found.get("date") or ""), page_exists=False,
+                            date=_song_hall_date(entries) or str(found.get("date") or ""),
+                            page_exists=False,
                             cover=any(entry.cover for entry in entries),
+                            deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（VocaDB 核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)      # YouTube 上的殿堂曲站上不列（同分类那条路）
@@ -2281,9 +2556,15 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     thumb_added = _fill_red_links_from_thumbinfo(work, buckets,
                                                 {title for title, _entries, _hit in matched},
                                                 name, artists, progress)
-    if added or thumb_added:
-        logging.info("红链殿堂 / 传说曲里核出%s的%d首（VocaDB%d首、稿件%d首），已补进模板",
-                     name, added + thumb_added, added, thumb_added)
+    # 色标 / 灰色注释 / `|歌手 =` 明确写着是她的红链：VocaDB 与稿件都没核到也直接认领
+    #（实测 `Uninstall` 2007 殿堂 sm476733 色标 `#D80000`，VocaDB 里没有 MEIKO 这一版）
+    marks_added, marks_skipped = _fill_red_links_from_marks(work, hall_entries, name,
+                                                            own_colors, progress)
+    skipped_other += marks_skipped
+    total = added + thumb_added + marks_added
+    if total:
+        logging.info("红链殿堂 / 传说曲里核出%s的%d首（VocaDB%d首、稿件%d首、色标%d首），已补进模板",
+                     name, total, added, thumb_added, marks_added)
         # 稿件那一步自己会往 summary 里记一条，这里只补 VocaDB 核出的那条
         if added:
             work.summary = "；".join(filter(None, [work.summary,
@@ -2292,7 +2573,98 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         work.summary = "；".join(filter(None, [
             work.summary,
             f"另有 {skipped_other} 首红链只上了 YouTube 殿堂页，站上不列、未收"]))
-    return added + thumb_added
+    return total
+
+
+def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEntry],
+                               name: str, own_colors: Sequence[str] = (),
+                               progress=None) -> Tuple[int, int]:
+    """按殿堂记录上的归属记号（色标 / 灰色注释 / `|歌手 =`）直接认领红链 → `(收了几首, 跳过几首)`。
+
+    实测 MEIKO：`Uninstall`（`[[Uninstall/Voca主|Uninstall]](翻)<ref>…账号注销而删除</ref>`，
+    色标 `#D80000`）与 `把你给MEIKOMEIKO掉`（`[[把你给MIKUMIKU掉|把你给MEIKOMEIKO掉]](翻)`，
+    色标 `#D80000`）在 VocaDB 里没有她这一版、稿件标题里也没写歌姬名 —— 只靠 VocaDB /
+    稿件核对永远补不进来；殿堂页的色标本身就是归属证据（用户 2026-12-15 总表比对）。
+    只认**明确**写着是她的：`|歌手 =` 里有她、灰色注释名单里有她、或色标是她的主色
+    （`own_colors`）；拿不到色表时一条都不直收（退回 VocaDB / 稿件那两条路）。
+    条目页已存在、且殿堂页显示名与目标名相同的跳过（那是原曲页，不是她的翻唱条目）。
+    """
+    name = str(name or "").strip()
+    if not name:
+        return 0, 0
+    mine = {str(color).strip().upper() for color in (own_colors or ())
+            if str(color).strip() and str(color).strip().upper() not in HALL_GREY_COLORS}
+    known = {str(song.title or "").strip() for song in work.songs}
+    known |= {str(song.ja or "").strip() for song in work.songs}
+    # 已经收进来的曲子在殿堂页上的 PV —— 同一首换个写法（`卑怯戰隊UROTANDA` 对
+    # `卑怯战队UROTANDA`、神话曲页把老歌写成繁体红链）就靠它认重，不再补一条。
+    known_videos = {video for entry in hall_entries
+                    if entry.title in known or (entry.ja and entry.ja in known)
+                    for video in _entry_videos(entry)}
+    buckets: Dict[str, List[HallEntry]] = {}
+    for entry in hall_entries:
+        title = str(entry.title or "").strip()
+        if not title or title in known:
+            continue
+        if set(_entry_videos(entry)) & known_videos:
+            continue                          # 这首已经收过了（换个写法 / 繁体）
+        singers = _hall_singers(entry.singer)
+        if singers:
+            owned = _singer_matches(singers, name)
+        else:
+            note = _hall_singers(entry.color_note)
+            if note:
+                owned = _singer_matches(note, name)
+            else:
+                owned = bool(mine) and any(str(color).strip().upper() in mine
+                                            for color in entry.colors)
+        if owned:
+            buckets.setdefault(title, []).append(entry)
+    if not buckets:
+        return 0, 0
+    exists = _pages_exist_loose(list(buckets))
+    added = 0
+    skipped_other = 0
+    for title, entries in buckets.items():
+        if exists.get(title, False) and all(entry.ja == title for entry in entries):
+            continue
+        display = next((entry.ja for entry in entries if entry.ja and entry.ja != title), "")
+        ja = display or title
+        if title in known or ja in known:
+            continue
+        date = _song_hall_date(entries)
+        song = VocalistSong(title=title, ja=ja,
+                            year=entries[0].year or date[:4],
+                            date=date,
+                            page_exists=bool(exists.get(title, False)),
+                            cover=any(entry.cover for entry in entries),
+                            deleted=any(entry.deleted for entry in entries),
+                            source="殿堂页（色标核对）")
+        _fill_from_hall(song, entries)
+        _drop_youtube_hall(song, None, entries)
+        if _red_link_falls_into_other(song):
+            logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
+                         "「其他」栏也只收已有条目），不收", title)
+            skipped_other += 1
+            continue
+        song.source = "殿堂页（色标核对）"
+        song.note = "；".join(filter(None, [
+            f"殿堂页（{entries[0].page}）上标着是{name}的（色标／歌手／注释），但条目还没建、"
+            f"VocaDB与稿件里也没核到这一版，按殿堂记录补进来",
+            song.note]))
+        song.flag = song.note
+        work.songs.append(song)
+        known.add(title)
+        known.add(ja)
+        added += 1
+        if len(work.flags) < MAX_FLAGS:
+            work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
+                               "rank": song.rank, "station": "、".join(song.all_stations),
+                               "year": song.year})
+    if added:
+        work.summary = "；".join(filter(None, [work.summary,
+                                              f"按殿堂页色标 / 条目名核出 {added} 首红链殿堂 / 传说曲"]))
+    return added, skipped_other
 
 
 def _thumbinfo_song_title(info: dict) -> str:
@@ -2417,13 +2789,15 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
     name = str(name or "").strip()
     if not name or not buckets:
         return 0
+    own_colors = tuple(getattr(work, "hall_colors", ()) or ())
     pending: Dict[str, List[HallEntry]] = {}
     for title, entries in buckets.items():
         if title in skip_titles:
             continue                          # VocaDB 那条路已经核过了
         nico = [entry for entry in entries
                 if any(str(station) == STATION_NICO and str(pv).strip()
-                       for station, pv in entry.pvs)]
+                       for station, pv in entry.pvs)
+                and _hall_entry_belongs(entry, name, own_colors)]
         if nico:
             pending[title] = nico
     if not pending:
@@ -2475,9 +2849,12 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
         key = f"{info.get('id') or ''}:{title}"
         if key in used or ja in known:
             continue
-        date = str(info.get("date_utc8") or "")[:10] or str(info.get("date_jst") or "")[:10]
+        date = (_song_hall_date(entries)
+                or str(info.get("date_utc8") or "")[:10]
+                or str(info.get("date_jst") or "")[:10])
         song = VocalistSong(title=title, ja=ja, year=date[:4], date=date, page_exists=False,
                             cover=any(entry.cover for entry in entries),
+                            deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（稿件核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)
@@ -2545,6 +2922,8 @@ def _fill_from_hall(song: VocalistSong, entries: Sequence[HallEntry],
     source = list(place_entries if place_entries is not None else entries)
     if not source:
         source = list(entries)
+    if any(entry.deleted for entry in entries):
+        song.deleted = True
     levels: Dict[str, int] = {}
     years: Dict[int, str] = {}
     pages: Dict[int, str] = {}
@@ -2835,18 +3214,23 @@ def _fetch_halls_merged(engines: Sequence[str],
 
 def prepare_work(name: str, split: bool = False, progress=None,
                  max_songs: int = MAX_SONGS, subpages_only: bool = False,
-                 other_years: bool = False, vocadb: bool = True) -> VocalistWork:
+                 other_years: bool = False, vocadb: bool = True,
+                 only_years: Optional[Sequence[str]] = None) -> VocalistWork:
     """抓一位歌姬的全部素材 → `VocalistWork`（分类 + 殿堂页 + 歌曲条目）。
 
     `subpages_only=True`（**只新建年份子页、不动既有主模板**，用户 2026-09-30 要求）只是
     给工程打个标记，抓取口径不变：`page_specs()` 会只生成年份子页。
     `other_years=True` 也一样只是个排版开关：「其他」栏按年份分层而不是平铺（见 `_other_value()`）。
+    `only_years`（只新建年份子页时用，用户 2026-12-15）非空就只生成这些年份的年份子页
+    （空 / `None` = 全部年份；见 `page_specs()`）。
     `vocadb=False` 可以关掉最后那一步「红链上 VocaDB 查数据 / 核合唱曲歌姬名单」（见
     `fill_from_vocadb()`）—— 单测里就该关掉它（那边会碰真网络）。
     """
     name = str(name or "").strip()
     work = VocalistWork(name=name, engine=get_engine(name), split=bool(split),
-                        subpages_only=bool(subpages_only), other_years=bool(other_years))
+                        subpages_only=bool(subpages_only), other_years=bool(other_years),
+                        only_years=tuple(str(year).strip() for year in (only_years or ())
+                                         if str(year).strip()))
     category = f"Category:{name}歌曲"
     if progress is not None:
         progress(f"正在读分类 {category} …")
@@ -4552,10 +4936,14 @@ def page_specs(work: VocalistWork) -> List[dict]:
     if work.split:
         specs.append({"name": category_page_title(work), "text": build_category_page(work),
                       "kind": "category", "note": "分类页"})
+        wanted = {work.page_year(year) for year in work.only_years}
         for year in work.years():
+            if wanted and year not in wanted:
+                continue
             suffix = work.year_suffix(year)
             specs.append({"name": f"{TEMPLATE_PREFIX}{work.name}/{suffix}",
                           "text": build_year_page(work, year), "kind": "year",
+                          "year": year,
                           "note": (f"{year}年及以前（{len(work.songs_in(year))} 首）"
                                    if work.merged_page(year) else
                                    f"{suffix}年（{len(work.songs_in(year))} 首）")})
@@ -4653,7 +5041,9 @@ def dropped_titles(work: VocalistWork) -> List[str]:
 
 
 def insert_into_pages_for(work: VocalistWork, titles: Sequence[str],
-                          progress=None) -> List[dict]:
+                          progress=None,
+                          calls_by_title: Optional[Dict[str, Sequence[str]]] = None
+                          ) -> List[dict]:
     """把模板写进一批条目（按「写哪几条」分组，每组一次批量提交）。
 
     位置用 `after_producer`：插在 P主/歌手模板后面、活动模板（`{{The VOCALOID
@@ -4675,7 +5065,10 @@ def insert_into_pages_for(work: VocalistWork, titles: Sequence[str],
         if value in gone:
             remove.append(value)
             continue
-        calls = template_calls_for(work, value)
+        # 写哪几条：默认按 `work` 算（拆分子页时一首曲子可能跨年写多条）；「在某一年的模板页
+        # 上替换模板」时调用方给 `calls_by_title` 指定只写这一年份的那条（用户 2026-12-15）。
+        explicit = (calls_by_title or {}).get(value)
+        calls = list(explicit) if explicit else template_calls_for(work, value)
         grouped.setdefault(tuple(calls), []).append(value)
     results: List[dict] = remove_template_from_pages(work.name, remove, progress=progress) \
         if remove else []

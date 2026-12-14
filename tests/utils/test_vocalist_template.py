@@ -961,12 +961,14 @@ class RedLinkHallSongTest(unittest.TestCase):
                                      vt._red_link_artist_limit())   # 中文条目名 → 先试日文名
         self.assertEqual(6000, catalog.call_args.kwargs["limit"])   # 配置里最多翻多少首
         song = work.songs[0]
-        self.assertEqual(("炎上的christmas", "炎上のメリークリスマス", "2010", "2010-12-23"),
+        # 殿堂曲的注释日期取殿堂页的投稿时间（`2010-12-23 23:01`），不是条目/VocaDB 的日期
+        self.assertEqual(("炎上的christmas", "炎上のメリークリスマス", "2010",
+                          "2010-12-23 23:01"),
                          (song.title, song.ja, song.year, song.date))
         self.assertEqual([(vt.RANK_HALL, vt.STATION_NICO)], song.places)
         self.assertIn("VocaDB", song.note)
         self.assertEqual(1, len(work.flags))                 # 补进来的一律进待复核
-        self.assertIn("{{lj|<!--12-23-->[[炎上的christmas|炎上のメリークリスマス]]}}",
+        self.assertIn("{{lj|<!--12-23 23:01-->[[炎上的christmas|炎上のメリークリスマス]]}}",
                       vt._songs_line([song]))
 
     def test_cover_mark_on_the_matching_entry_is_kept(self):
@@ -2349,6 +2351,23 @@ class BuildTemplateTest(unittest.TestCase):
         self.assertEqual("歌姬模板_重音Teto_doc.wikitext", specs[3]["file"].name)
         self.assertEqual("歌姬模板_重音Teto.wikitext", specs[4]["file"].name)
 
+    def test_page_specs_can_keep_only_the_chosen_years(self):
+        """只新建年份子页时可以只建其中几年（用户 2026-12-15）：其余年份、主模板、文档都不出。"""
+        work = self.work.copy()
+        work.subpages_only = True
+        work.only_years = ("2024",)
+        with mock.patch.object(vt, "get_output_path", return_value=Path("/tmp/out")):
+            specs = vt.page_specs(work)
+        self.assertEqual(["Category:重音Teto模板", "Template:重音Teto/2024"],
+                         [spec["name"] for spec in specs])
+        self.assertEqual("year", specs[1]["kind"])
+        self.assertEqual("2024", specs[1]["year"])
+        # 年份 spec 带 year 字段：替换模板按年份判断要用到它
+        with mock.patch.object(vt, "get_output_path", return_value=Path("/tmp/out")):
+            full = vt.page_specs(self.work)
+        self.assertEqual(["2008", "2024"],
+                         [spec["year"] for spec in full if spec["kind"] == "year"])
+
     def test_template_links_reads_both_forms(self):
         text = ("{{lj|[[催眠者|メズマライザー]]}} • [[テトリス]] "
                 "{{lj|[[テトリス|テトリス]]}} • [[Template:重音Teto/2024]]")
@@ -2405,6 +2424,21 @@ class TemplateCallTest(unittest.TestCase):
         self.assertEqual(["A"], calls[("重音Teto", ("重音Teto/2024",))])
         self.assertTrue(all(call.kwargs.get("position") == "after_producer"
                             for call in insert.call_args_list))
+
+    def test_explicit_calls_override_the_automatic_ones(self):
+        """年份页上替换模板时只写这一年的调用：`calls_by_title` 传进来的优先（用户 2026-12-15）。"""
+        work = vt.VocalistWork(name="重音Teto", split=True, songs=[
+            vt.VocalistSong(title="A", year="2023", places=[("殿堂曲", "niconico"),
+                                                              ("殿堂曲", "YouTube")],
+                            place_years={("殿堂曲", "niconico"): "2023",
+                                         ("殿堂曲", "YouTube"): "2024"})])
+        self.assertEqual(["重音Teto/2023", "重音Teto/2024"],
+                         vt.template_calls_for(work, "A"))
+        with mock.patch.object(vt, "insert_into_pages",
+                               return_value=[{"title": "x", "ok": True, "count": 1}]) as insert:
+            vt.insert_into_pages_for(work, ["A"], calls_by_title={"A": ["重音Teto/2024"]})
+        calls = [tuple(call.kwargs.get("call") or []) for call in insert.call_args_list]
+        self.assertEqual([("重音Teto/2024",)], calls)
 
     def test_song_pages_lose_the_handwritten_singer_category(self):
         """曲子条目里手写的 `[[分类:<歌姬>歌曲]]` 要删掉（模板自己会加这个分类）。
@@ -2499,6 +2533,22 @@ class PrepareWorkTest(unittest.TestCase):
         self.assertEqual(["2009", "2023"], work.years())
         self.assertIn("2 首曲子", work.summary)
         self.assertEqual("殿堂页：VOCALOID传说曲/2023年投稿", work.songs[0].source)
+
+    def test_only_years_is_kept_on_the_work_and_copied(self):
+        """只建部分年份：`only_years` 要存进 work、copy 时带上，page_specs 才能只出那几年。"""
+        entries = [vt.HallEntry("强风大背头", "強風オールバック", vt.RANK_LEGEND, "niconico",
+                                "2023", page="VOCALOID传说曲/2023年投稿")]
+        facts = {"强风大背头": _fact("强风大背头", ja="強風オールバック",
+                                 stations=("niconico",), date="2023-03-15"),
+                 "不去大海": _fact("不去大海", stations=("niconico",), date="2009-12-17")}
+        with mock.patch.object(vt.wiki_api, "category_members",
+                               return_value=["强风大背头", "不去大海"]), \
+                mock.patch.object(vt, "fetch_halls", return_value=(entries, ["P"])), \
+                mock.patch.object(vt, "fetch_song_facts", return_value=facts):
+            work = vt.prepare_work("歌爱雪", split=True, only_years=["2023"])
+        self.assertEqual(("2023",), work.only_years)
+        self.assertEqual(("2023",), work.copy().only_years)
+        self.assertEqual(["2009", "2023"], work.years())      # 曲目本身还是全的
 
     def test_a_redirected_name_follows_to_the_canonical_category(self):
         """`miki` 是重定向时也跟着走（用户 2026-12-13 报 miki 生成不了：分类跟着条目名走）。"""
@@ -2603,6 +2653,17 @@ class MergedYearPageTest(unittest.TestCase):
             vt.VocalistSong(title="フォニイ", ja="フォニイ", year="2021", date="2021-06-05",
                             places=[(vt.RANK_MYTH, vt.STATION_NICO)],
                             place_years={(vt.RANK_MYTH, vt.STATION_NICO): "2021"})])
+
+    def test_only_years_keeps_the_merged_page_when_asked(self):
+        """只建部分年份时填的是合并页里的某一年（如 2020），也要把合并页 `2021及以前` 建出来。"""
+        work = self._work()
+        work.subpages_only = True
+        work.only_years = ("2020",)
+        with mock.patch.object(vt, "get_output_path", return_value=Path("/tmp/out")):
+            specs = vt.page_specs(work)
+        self.assertIn("Template:可不/2021及以前", [spec["name"] for spec in specs])
+        self.assertEqual("2021", next(spec["year"] for spec in specs
+                                      if spec["kind"] == "year"))
 
     def test_the_merged_page_name_is_recognized(self):
         self.assertEqual("2021", vt.merge_until_from_pages("可不", [
