@@ -2256,6 +2256,44 @@ def _thumbinfo_song_title(info: dict) -> str:
     return re.sub(r"^【[^】]*】\s*", "", title).strip() or title
 
 
+def _hall_page_engine(page: str) -> str:
+    """殿堂页标题前缀的引擎名：`VOCALOID殿堂曲/2016年投稿` → `VOCALOID`。"""
+    text = str(page or "")
+    for suffix in ("殿堂曲", "传说曲", "神话曲"):
+        index = text.find(suffix)
+        if index > 0:
+            return text[:index].strip()
+    return ""
+
+
+def _thumbinfo_budget(pending: Dict[str, List[HallEntry]], limit: int = 0) -> Tuple[Dict[str, List[HallEntry]], int]:
+    """按「每个引擎轮流挑一首」把待核红链截到 `limit` 首，返回 `(保留的, 没查的条数)`。
+
+    殿堂页的引擎是按页标题区分的（`VOCALOID殿堂曲` / `NEUTRINO殿堂曲`…）。VOCALOID 殿堂页
+    上万条红链，如果按读页顺序截断，排在后面的 NEUTRINO / UTAU 红链一条都轮不到 ——
+    东北切蒲英的翻唱稿全在 NEUTRINO 页，所以这里按引擎轮流挑，殿堂页少的引擎先挑。
+    """
+    if limit <= 0 or len(pending) <= limit:
+        return dict(pending), 0
+    groups: Dict[str, List[Tuple[str, List[HallEntry]]]] = {}
+    for title, entries in pending.items():
+        groups.setdefault(_hall_page_engine(entries[0].page), []).append((title, entries))
+    order = sorted(groups, key=lambda engine: (len(groups[engine]), engine))
+    picked: Dict[str, List[HallEntry]] = {}
+    while len(picked) < limit:
+        took = False
+        for engine in order:
+            if len(picked) >= limit:
+                break
+            if groups[engine]:
+                title, entries = groups[engine].pop(0)
+                picked[title] = entries
+                took = True
+        if not took:
+            break
+    return picked, len(pending) - len(picked)
+
+
 def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[HallEntry]],
                                    skip_titles: Sequence[str], name: str,
                                    artists: Sequence[dict] = (), progress=None) -> int:
@@ -2269,10 +2307,18 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
     开关：`vocalist_thumbinfo_probe`（默认开）。
     """
     try:
-        enabled = bool(get_config().vocalist_thumbinfo_probe)
+        settings = get_config()
     except Exception as e:                        # noqa: BLE001 - 配置读不到就按开启
         logging.debug("读vocalist_thumbinfo_probe失败（按开启处理）：%s", e)
-        enabled = True
+        settings = None
+    enabled = True
+    limit = 400
+    if settings is not None:
+        enabled = bool(getattr(settings, "vocalist_thumbinfo_probe", True))
+        try:
+            limit = int(getattr(settings, "vocalist_thumbinfo_limit", 400) or 0)
+        except (TypeError, ValueError):
+            limit = 400
     if not enabled:
         return 0
     name = str(name or "").strip()
@@ -2297,6 +2343,11 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
     candidates = _thumbinfo_singer_names(name, artists)
     if not candidates:
         return 0
+    pending, skipped = _thumbinfo_budget(pending, limit)
+    if skipped:
+        logging.info("稿件核对这次只查%d首（还有%d首没查："
+                     "把config.yaml的vocalist_thumbinfo_limit调大再跑一次，查过的会缓存30天）",
+                     len(pending), skipped)
     if progress is not None:
         progress(f"正在按 nicovideo 稿件信息核 {len(pending)} 首红链殿堂 / 传说曲…")
     exists = _pages_exist_loose(list(pending))
@@ -2315,6 +2366,10 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
                 matched.append((title, [entry], info))
                 break
     if not matched:
+        if skipped:
+            logging.info("红链殿堂 / 传说曲里这次没核出%s的曲目（还有%d首没查）", name, skipped)
+            work.summary = "；".join(filter(None, [
+                work.summary, f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）"]))
         return 0
     added = 0
     used: Dict[str, str] = {}
@@ -2350,10 +2405,13 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
+    if added or skipped:
+        work.summary = "；".join(filter(None, [
+            work.summary,
+            f"按稿件信息核出 {added} 首红链殿堂 / 传说曲" if added else "",
+            f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）" if skipped else ""]))
     if added:
         logging.info("红链殿堂 / 传说曲里按稿件信息核出%s的%d首，已补进模板", name, added)
-        work.summary = "；".join(filter(None, [work.summary,
-                                             f"按稿件信息核出 {added} 首红链殿堂 / 传说曲"]))
     return added
 
 

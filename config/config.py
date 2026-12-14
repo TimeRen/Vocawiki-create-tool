@@ -207,6 +207,11 @@ class Config(yaml.YAMLObject):
     # nicovideo 稿件的标题 / 说明核对歌姬（东北切蒲英的 NEUTRINO 殿堂红链是 P 主翻唱，
     # VocaDB 没有记录）。这是一轮站外请求，测得 25 条样本 24 条能认出来。
     vocalist_thumbinfo_probe: bool = True
+    # 稿件核对一次最多查多少首红链（0 = 不限制）。一次生成里 VOCALOID 殿堂页的红链上万首，
+    # 全查要一个多小时还容易被 niconico 限流；默认只查 400 首，各引擎轮流分摊（殿堂页少的
+    # 引擎先查，东北切蒲英的 NEUTRINO 翻唱稿就不会被 UTAU 的红链挤掉）。查过的会缓存 30 天，
+    # 调大这个数再跑一次就接着查。
+    vocalist_thumbinfo_limit: int = 400
     # 每天最多向 VocaDB 发多少次请求（0 = 不限制）。超过之后连「分片续读曲库」也先停，
     # 第二天用 `python -m utils.vocadb --prefetch <歌姬>` 接着读（见 utils/vocadb.py）。
     vocadb_daily_budget: int = 1200

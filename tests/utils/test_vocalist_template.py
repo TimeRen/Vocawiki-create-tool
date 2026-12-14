@@ -2898,6 +2898,35 @@ class ThumbinfoFallbackTest(unittest.TestCase):
                 work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
         thumbinfo.assert_not_called()
 
+    def test_the_probe_budget_is_shared_across_engines(self):
+        """一次生成只查有限首（VOCALOID 殿堂页红链上万条），殿堂页少的引擎先查。"""
+        pending = {
+            "甲": [self._entry("sm1")],
+            "乙": [vt.HallEntry("乙", "乙", vt.RANK_HALL, vt.STATION_NICO, "2009",
+                                page="VOCALOID殿堂曲/2009年投稿",
+                                pvs=(("niconico", "sm2"),))],
+            "丙": [vt.HallEntry("丙", "丙", vt.RANK_HALL, vt.STATION_NICO, "2009",
+                                page="VOCALOID殿堂曲/2009年投稿",
+                                pvs=(("niconico", "sm3"),))],
+        }
+        picked, skipped = vt._thumbinfo_budget(pending, 2)
+        self.assertEqual(2, len(picked))
+        self.assertEqual(1, skipped)
+        self.assertIn("甲", picked)                  # NEUTRINO 只有 1 条 → 先挑它
+        self.assertEqual(pending, vt._thumbinfo_budget(pending, 0)[0])   # 0 = 不限制
+
+        work = _work("东北切蒲英")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True,
+                                                      vocalist_thumbinfo_limit=1)), \
+                mock.patch.object(vt, "_thumbinfo") as thumbinfo, \
+                mock.patch.object(vt, "_pages_exist_loose",
+                                  return_value={"甲": False, "乙": False, "丙": False}):
+            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(work, pending, set(),
+                                                                 "东北切蒲英"))
+        self.assertEqual(1, thumbinfo.call_count)
+        self.assertIn("还有2首红链没核", work.summary)
+
     def test_the_switch_turns_the_probe_off(self):
         work = _work("东北切蒲英")
         with mock.patch.object(vt, "get_config",
