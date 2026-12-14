@@ -7,6 +7,7 @@
 同一趟排查还发现 VocaDB 把一位歌姬按声库拆成好几个「唱的人」实体（音街鳗 6 个、
 東北きりたん 10 个），只挑一个会把曲库砍掉大半（`find_artists()`）。
 """
+import io
 import json
 import os
 import tempfile
@@ -232,3 +233,17 @@ class ArtistCatalogCliTest(CatalogIsolationMixin, TestCase):
         with mock.patch.object(vocadb, "_resolve_artist_argument",
                                return_value={"id": 14, "name": "鏡音リン"}):
             self.assertEqual(0, vocadb.main(["--status", "镜音铃"]))
+
+    def test_status_offline_lists_what_is_cached(self):
+        """断网换不了 artist id 时，`--status` 也要把本地读过的歌姬列出来。"""
+        folder = self.output / vocadb.ARTIST_CHUNK_DIR / "artist-14"
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps(
+            {"version": 1, "artistId": "14", "total": 250,
+             "chunks": {"0": 100, "100": 100}}), encoding="utf-8")
+        with mock.patch.object(vocadb, "_resolve_artist_argument",
+                               side_effect=vocadb.VocadbOffline("连不上VocaDB")), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(1, vocadb.main(["--status", "镜音铃"]))
+        self.assertIn("artist 14", out.getvalue())
+        self.assertIn("200/250", out.getvalue())

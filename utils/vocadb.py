@@ -2555,12 +2555,29 @@ def _local_progress(artist_id) -> Tuple[int, int]:
     return done, total
 
 
+def _local_artist_progress() -> List[Tuple[str, int, int]]:
+    """本地已读过曲库的歌姬：`[(artist id, 已读首数, 曲库总首数)]`（断网时给 `--status` 用）。"""
+    root = _artist_root()
+    if root is None or not root.is_dir():
+        return []
+    found: List[Tuple[str, int, int]] = []
+    for folder in sorted(root.glob("artist-*")):
+        artist_id = folder.name[len("artist-"):]
+        if not artist_id.isdigit():
+            continue
+        done, total = _local_progress(int(artist_id))
+        if done or total:
+            found.append((artist_id, done, total))
+    return found
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """预读 / 查看歌姬曲库的本地分片。
 
         python -m utils.vocadb --prefetch 镜音铃 --full     # 把整份 3.3 万首读完（可断点续读）
         python -m utils.vocadb --prefetch 音街鳗            # 只读最早 vocalist_vocadb_catalog 首
-        python -m utils.vocadb --status 镜音铃              # 只看本地已读进度，不联网
+        python -m utils.vocadb --status 镜音铃              # 只看本地已读进度（名字要联网换 id；
+                                                            # 断网时直接列出本地读过的歌姬）
     """
     import argparse
     import shutil
@@ -2580,9 +2597,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not target:
         parser.print_help()
         return 1
-    artist = _resolve_artist_argument(target)
+    try:
+        artist = _resolve_artist_argument(target)
+    except Exception as error:                    # noqa: BLE001 - CLI 只打印一句人话
+        if args.status:
+            _print_local_artists()
+            print(f"连不上 VocaDB，换不了「{target}」对应的 artist id：{error}")
+            return 1
+        print(f"连不上 VocaDB，读不了「{target}」的曲库。检查 config.yaml 的 proxies 后再跑：{error}")
+        return 1
     if not artist:
         print(f"VocaDB 上找不到「{target}」：可以试试日文名，或直接给 artist id")
+        if args.status:
+            _print_local_artists()
         return 2
     folder = _artist_dir(artist["id"])
     if args.refresh and folder is not None and folder.is_dir():
@@ -2603,6 +2630,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if total and done < total:
         print("还有没读的分片：明天再跑同一条命令就会接着读（已读的不会重复请求）。")
     return 0
+
+
+def _print_local_artists() -> None:
+    """断网时列出本地读过的歌姬（`--status` 的兜底）。"""
+    rows = _local_artist_progress()
+    if not rows:
+        print("本地还没有读过任何歌姬的曲库（联网跑一次 --prefetch 才会建分片）。")
+        return
+    print("本地已读过的歌姬：")
+    for artist_id, done, total in rows:
+        print(f"  artist {artist_id}：{done}/{total or '未知'} 首")
 
 
 if __name__ == "__main__":
