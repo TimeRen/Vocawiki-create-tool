@@ -186,7 +186,30 @@ class Config(yaml.YAMLObject):
     #   * 0 = 关掉这一步（红链就只能从既有模板 / 历史版本里搬）；
     #   * 曲库比这个数还大的歌姬会**只翻最早的这么多首**（红链集中在早年），
     #     想完整核对就把它调大（`初音未来` 的曲库实测 20 多万首，别乱调）。
+    # 下面 `vocalist_vocadb_full` 为真时忽略这个数（读整份曲库，见那里）。
     vocalist_vocadb_catalog: int = 6000
+    # 歌姬模板：核对红链时**读整份曲库**（用户 2026-12-14：「生成流程也要走全量」）。
+    # 曲库按 100 首一片落盘到 `output/vocadb/artist-<id>/`，断了 / 超预算就停下，
+    # 下次接着读（`python -m utils.vocadb --prefetch <歌姬>` 也能手动预读）。
+    # 首次读大歌姬要几分钟（镜音铃 3.3 万首 ≈ 330 次请求 ≈ 6 分钟），之后 30 天内
+    # 直接吃本地分片；`初音未来` 20 多万首会分几天读完（受 `vocadb_daily_budget` 限制）。
+    # 关掉（False）就退回只读最早的 `vocalist_vocadb_catalog` 首。
+    vocalist_vocadb_full: bool = True
+    # 歌姬模板：VocaDB 把同一位歌姬按声库拆成好几个「唱的人」实体（音街鳗 6 个、
+    # 東北きりたん 10 个、足立レイ 10+ 个）。只挑一个会漏掉大半曲库 —— 音街鳗被选中的
+    # 那个实体只有 7 首（用户 2026-12-14 报「没有收录没有条目的歌曲」）。合并这么多实体。
+    vocalist_vocadb_artists: int = 8
+    # 歌姬模板：抓殿堂 / 传说页时，除了歌姬的主引擎，还并上「现有条目的荣誉题头里
+    # 实际出现」的引擎（音街鳗主引擎 VOICEROID，荣誉多在 VOCALOID；东北切蒲英在
+    # NEUTRINO）。0 = 只抓主引擎。
+    vocalist_hall_extra_engines: int = 2
+    # 歌姬模板：殿堂页没写 `|歌手 =`、VocaDB 曲库里也查不到的**红链**，要不要按
+    # nicovideo 稿件的标题 / 说明核对歌姬（东北切蒲英的 NEUTRINO 殿堂红链是 P 主翻唱，
+    # VocaDB 没有记录）。这是一轮站外请求，测得 25 条样本 24 条能认出来。
+    vocalist_thumbinfo_probe: bool = True
+    # 每天最多向 VocaDB 发多少次请求（0 = 不限制）。超过之后连「分片续读曲库」也先停，
+    # 第二天用 `python -m utils.vocadb --prefetch <歌姬>` 接着读（见 utils/vocadb.py）。
+    vocadb_daily_budget: int = 1200
     output_dir: str = field(default_factory=str)
     proxies: Optional[str] = None
     # B站搜索结果净化（移植自 houliabc/bilibili-search-purify，MIT）：

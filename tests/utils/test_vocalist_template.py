@@ -909,6 +909,12 @@ class RedLinkHallSongTest(unittest.TestCase):
     （`fill_red_links_from_vocadb()`）。实测 `Template:歌爱雪/2010` 的 `炎上的christmas`
     （nnd_id sm13107727）就是这么认出来的。"""
 
+    def setUp(self):
+        # 这一组只测「按 PV 编号在 VocaDB 曲库里认」，thumbinfo 兜底那条路不该上网
+        self._thumbinfo_patch = mock.patch.object(vt, "_thumbinfo", return_value=None)
+        self._thumbinfo_patch.start()
+        self.addCleanup(self._thumbinfo_patch.stop)
+
     PAGE = ("{{Temple Song\n|nnd_id = sm13107727\n"
             "|再生数量 = {{NiconicoCount|id=sm13107727}}\n|P主 = {{lj|かごめP}}\n"
             "|投稿时间 = 2010-12-23 23:01\n|曲目 = [[炎上的christmas]]\n}}\n")
@@ -931,8 +937,8 @@ class RedLinkHallSongTest(unittest.TestCase):
         entries = [vt.HallEntry("某曲", "某曲", vt.RANK_HALL, "YouTube", "2020",
                                 pvs=(("YouTube", "ABCD"),))]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 1}), \
-                mock.patch.object(vt.vocadb, "artist_songs",
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 1, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog",
                                   return_value=[{"name": "某曲", "date": "2020-01-01",
                                                  "singers": ("歌愛ユキ",),
                                                  "pvs": (("Youtube", "abcd"),)}]), \
@@ -942,15 +948,16 @@ class RedLinkHallSongTest(unittest.TestCase):
     def test_matched_by_pv_id_and_added(self):
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist",
-                                  return_value={"id": 191, "name": "歌愛ユキ"}) as find, \
-                mock.patch.object(vt.vocadb, "artist_songs",
+                mock.patch.object(vt.vocadb, "find_artists",
+                                  return_value=[{"id": 191, "name": "歌愛ユキ"}]) as find, \
+                mock.patch.object(vt.vocadb, "artist_catalog",
                                   return_value=self._catalog()) as catalog, \
                 mock.patch.object(vt.wiki_api, "pages_exist",
                                   return_value={"炎上的christmas": False}):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, self._entries()))
-        find.assert_called_once_with(["歌愛ユキ", "歌爱雪"])   # 中文条目名 → 先试日文名
-        self.assertEqual(6000, catalog.call_args[0][1])      # 配置里的翻多少首
+        find.assert_called_once_with(["歌愛ユキ", "歌爱雪"],
+                                     vt._red_link_artist_limit())   # 中文条目名 → 先试日文名
+        self.assertEqual(6000, catalog.call_args.kwargs["limit"])   # 配置里最多翻多少首
         song = work.songs[0]
         self.assertEqual(("炎上的christmas", "炎上のメリークリスマス", "2010", "2010-12-23"),
                          (song.title, song.ja, song.year, song.date))
@@ -966,8 +973,8 @@ class RedLinkHallSongTest(unittest.TestCase):
         entries = self._entries(self.PAGE.replace("|曲目 = [[炎上的christmas]]",
                                                  "|曲目 = [[炎上的christmas]](翻)"))
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs", return_value=self._catalog()), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog()), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             vt.fill_red_links_from_vocadb(work, entries)
         self.assertTrue(work.songs[0].cover)
@@ -976,19 +983,18 @@ class RedLinkHallSongTest(unittest.TestCase):
     def test_song_where_the_vocalist_is_not_a_singer_is_skipped(self):
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs",
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog",
                                   return_value=self._catalog(singers=("初音ミク",))), \
-                mock.patch.object(vt.wiki_api, "pages_exist") as pages:
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
-        pages.assert_not_called()
         self.assertEqual([], work.songs)
 
     def test_entry_with_an_article_is_left_to_the_category_path(self):
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs", return_value=self._catalog()), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog()), \
                 mock.patch.object(vt.wiki_api, "pages_exist",
                                   return_value={"炎上的christmas": True}):
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
@@ -999,7 +1005,7 @@ class RedLinkHallSongTest(unittest.TestCase):
         work = _work()
         work.songs = [vt.VocalistSong(title="炎上的christmas", ja="炎上のメリークリスマス")]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist") as find:
+                mock.patch.object(vt.vocadb, "find_artists") as find:
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
         find.assert_not_called()
 
@@ -1008,27 +1014,30 @@ class RedLinkHallSongTest(unittest.TestCase):
         work = _work()
         entries = [vt.HallEntry("红链歌", "红链歌", vt.RANK_HALL, "niconico", "2010")]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist") as find:
+                mock.patch.object(vt.vocadb, "find_artists") as find:
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, entries))
         find.assert_not_called()
 
     def test_turning_the_catalog_off_skips_the_lookup(self):
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=0), \
-                mock.patch.object(vt.vocadb, "find_artist") as find:
+                mock.patch.object(vt, "_red_link_full_catalog", return_value=False), \
+                mock.patch.object(vt.vocadb, "find_artists") as find:
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
         find.assert_not_called()
 
     def test_unknown_artist_or_blocked_vocadb_does_not_break_the_run(self):
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value=None), \
-                mock.patch.object(vt.vocadb, "artist_songs") as catalog:
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[]), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}), \
+                mock.patch.object(vt.vocadb, "artist_catalog") as catalog:
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
         catalog.assert_not_called()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist",
-                                  side_effect=vt.vocadb.VocadbBlocked("blocked")):
+                mock.patch.object(vt.vocadb, "find_artists",
+                                  side_effect=vt.vocadb.VocadbBlocked("blocked")), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
         self.assertEqual([], work.songs)
 
@@ -1037,8 +1046,8 @@ class RedLinkHallSongTest(unittest.TestCase):
         work = _work()
         work.songs = [vt.VocalistSong(title="Singason", ja="シンガソン")]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs", return_value=self._catalog(
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog(
                     name="シンガソン")), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
@@ -1057,8 +1066,8 @@ class RedLinkHallSongTest(unittest.TestCase):
                     "singers": ("歌愛ユキ",),
                     "pvs": (("NicoNicoDouga", "sm1"), ("Youtube", "abc"))}]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs", return_value=catalog), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=catalog), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
         self.assertEqual(["青蓝光芒"], [song.title for song in work.songs])
@@ -1070,8 +1079,8 @@ class RedLinkHallSongTest(unittest.TestCase):
                                 page="VOCALOID殿堂曲/YouTube投稿/2020年投稿",
                                 pvs=(("YouTube", "abcd"),))]
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 1}), \
-                mock.patch.object(vt.vocadb, "artist_songs",
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 1, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog",
                                   return_value=[{"name": "某曲", "id": 7, "date": "2020-01-01",
                                                  "singers": ("歌愛ユキ",),
                                                  "pvs": (("Youtube", "abcd"),)}]), \
@@ -1084,8 +1093,8 @@ class RedLinkHallSongTest(unittest.TestCase):
         """整条链路：`fill_from_vocadb()` 的第三步就是它。"""
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
-                mock.patch.object(vt.vocadb, "find_artist", return_value={"id": 191}), \
-                mock.patch.object(vt.vocadb, "artist_songs", return_value=self._catalog()), \
+                mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog()), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_from_vocadb(work, self._entries()))
         self.assertEqual(["炎上的christmas"], [song.title for song in work.songs])
@@ -2726,3 +2735,174 @@ class PlainDisplayTest(unittest.TestCase):
         work = vt.VocalistWork(name="MAYU")
         text = vt.build_main_template(work)
         self.assertIn("<noinclude>{{Documentation}}", text)
+
+
+class SingerKeyTest(unittest.TestCase):
+    """同一个歌姬的不同写法要归成一个键（用户 2026-12-14：ONE / 东北切蒲英 的红链全漏了）。
+
+    以前只按拉丁签名比：VocaDB 上 ONE 的实体名叫 `OИE`（西里尔 И，签名 `oe` ≠ `one`）、
+    `Fukase (Unknown)` 的签名是 `fukaseunknown`、`GUMI` / `神威がくぽ` / `音街ウナ` 的签名
+    跟条目名 `Megpoid` / `Gackpoid` / `音街鳗` 根本不一样 → 一律判「不是这位歌姬」。
+    """
+
+    def test_equivalent_spellings_share_one_key(self):
+        self.assertEqual(vt._singer_key("OИE"), vt._singer_key("ONE"))
+        self.assertEqual(vt._singer_key("Fukase (Unknown)"), vt._singer_key("Fukase"))
+        self.assertEqual(vt._singer_key("GUMI"), vt._singer_key("Megpoid"))
+        self.assertEqual(vt._singer_key("神威がくぽ"), vt._singer_key("Gackpoid"))
+        self.assertEqual(vt._singer_key("音街ウナ"), vt._singer_key("音街鳗"))
+        self.assertEqual(vt._singer_key("東北きりたん"), vt._singer_key("东北切蒲英"))
+
+    def test_different_vocalists_keep_different_keys(self):
+        self.assertNotEqual(vt._singer_key("ONE"), vt._singer_key("IA"))
+        self.assertNotEqual(vt._singer_key("歌愛ユキ"), vt._singer_key("东北切蒲英"))
+
+    def test_matcher_accepts_the_equivalent_spellings(self):
+        for singers, wanted in ((("OИE",), "ONE"),
+                                (("Fukase (Unknown)",), "Fukase"),
+                                (("GUMI",), "Megpoid"),
+                                (("神威がくぽ",), "Gackpoid"),
+                                (("音街ウナ",), "音街鳗")):
+            self.assertTrue(vt._singer_matches(singers, wanted), (singers, wanted))
+        # 歌名里提了别人照样不算
+        self.assertFalse(vt._singer_matches(("OИE", "初音ミク"), "东北切蒲英"))
+
+
+class HallEnginesTest(unittest.TestCase):
+    """要抓殿堂页的引擎 = 主引擎 + 现有条目荣誉题头里**实际出现**的引擎。
+
+    音街鳗主引擎 VOICEROID、荣誉多在 VOCALOID；东北切蒲英主引擎 CeVIO（`name_converter`
+    的 CeVIO 表优先于 NEUTRINO），荣誉全在 NEUTRINO —— 只抓主引擎一张殿堂页都读不到。
+    """
+
+    def _facts(self, *engines):
+        return {f"曲{index}": vt.SongFact(title=f"曲{index}", engines=tuple(names))
+                for index, names in enumerate(engines)}
+
+    def test_honor_header_engines_are_added_after_the_main_one(self):
+        facts = self._facts(("VOCALOID",), ("VOCALOID",), ("VOCALOID",), ("Synthesizer V",))
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_hall_extra_engines=2)):
+            self.assertEqual(["VOICEROID", "VOCALOID", "Synthesizer V"],
+                             vt._hall_engines("VOICEROID", facts))
+
+    def test_extra_engines_can_be_turned_off(self):
+        facts = self._facts(("VOCALOID",))
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_hall_extra_engines=0)):
+            self.assertEqual(["CeVIO"], vt._hall_engines("CeVIO", facts))
+
+    def test_unknown_engines_and_missing_facts_are_ignored(self):
+        facts = self._facts(("胡编的引擎",))
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_hall_extra_engines=2)):
+            self.assertEqual(["UTAU"], vt._hall_engines("UTAU", facts))
+            self.assertEqual(["UTAU"], vt._hall_engines("UTAU", None))
+        self.assertEqual(["VOCALOID"], vt._hall_engines(""))
+
+
+class MergedHallTest(unittest.TestCase):
+    """主引擎 + 荣誉引擎的殿堂页合并：同一条记录、同一个页面只算一次。"""
+
+    ENTRY = dict(title="深红", ja="深紅", rank=vt.RANK_HALL, station=vt.STATION_NICO,
+                 year="2008", page="NEUTRINO殿堂曲/2008年投稿")
+
+    def test_the_same_entry_from_two_engines_is_merged(self):
+        shared = vt.HallEntry(**self.ENTRY, pvs=(("niconico", "sm36410688"),))
+        other = vt.HallEntry(title="花になる", rank=vt.RANK_LEGEND,
+                             page="NEUTRINO传说曲/2010年投稿")
+        calls = []
+
+        def fake_fetch(engine, progress=None):
+            calls.append(engine)
+            if engine == "UTAU":
+                return [shared], ["NEUTRINO殿堂曲/2008年投稿"]
+            return [shared, other], ["NEUTRINO殿堂曲/2008年投稿",
+                                     "NEUTRINO传说曲/2010年投稿"]
+
+        with mock.patch.object(vt, "fetch_halls", side_effect=fake_fetch):
+            entries, pages = vt._fetch_halls_merged(["UTAU", "NEUTRINO"])
+        self.assertEqual(["UTAU", "NEUTRINO"], calls)
+        self.assertEqual(["深红", "花になる"], [entry.title for entry in entries])
+        self.assertEqual(["NEUTRINO殿堂曲/2008年投稿", "NEUTRINO传说曲/2010年投稿"], pages)
+
+
+class ThumbinfoTitleTest(unittest.TestCase):
+    """标题变体：站上 `sister's noise` 用直引号、殿堂页可能抄成弯引号。"""
+
+    def test_curly_quotes_are_normalised(self):
+        self.assertIn("sister's noise", vt._title_variants("sister’s noise"))
+
+    def test_existing_page_under_another_quote_marks_the_title_as_existing(self):
+        answers = [{"sister’s noise": False}, {"sister's noise": True}]
+        with mock.patch.object(vt.wiki_api, "pages_exist", side_effect=answers):
+            self.assertEqual({"sister’s noise": True},
+                             vt._pages_exist_loose(["sister’s noise"]))
+
+
+class ThumbinfoFallbackTest(unittest.TestCase):
+    """VocaDB 曲库里也查不到的红链：按 nicovideo 稿件的标题 / 说明核对歌姬。
+
+    东北切蒲英的 NEUTRINO 殿堂红链全是 P 主翻唱（殿堂页不写 `|歌手 =`、VocaDB 也没有），
+    唯一能核的就是稿件本身（实测 25 条样本 24 条标题/说明里写着歌姬名）。
+    """
+
+    INFO = {"id": "sm36410688", "title": "【AIきりたん】深紅 / 島谷ひとみ【カバー】",
+            "description": "きりたんに歌ってもらいました", "date_utc8": "2008-12-01"}
+
+    def _entry(self, video_id="sm36410688"):
+        return vt.HallEntry("深红", "深紅", vt.RANK_HALL, vt.STATION_NICO, "2008",
+                            page="NEUTRINO殿堂曲/2008年投稿",
+                            pvs=(("niconico", video_id),))
+
+    def test_song_is_added_when_the_upload_names_the_vocalist(self):
+        work = _work("东北切蒲英")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
+                mock.patch.object(vt, "_thumbinfo", return_value=self.INFO) as thumbinfo, \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": False}):
+            added = vt._fill_red_links_from_thumbinfo(work, {"深红": [self._entry()]},
+                                                      set(), "东北切蒲英")
+        self.assertEqual(1, added)
+        thumbinfo.assert_called_once_with("sm36410688")
+        song = work.songs[0]
+        self.assertEqual(("深红", "深紅"), (song.title, song.ja))
+        self.assertEqual("殿堂页（稿件核对）", song.source)
+        self.assertIn("sm36410688", song.note)
+        self.assertIn("标题/说明", song.note)
+        self.assertEqual(1, len(work.flags))
+        self.assertIn("按稿件信息核出 1 首", work.summary)
+
+    def test_upload_without_the_vocalist_name_is_skipped(self):
+        work = _work("东北切蒲英")
+        info = dict(self.INFO, title="青く青く光る", description="初音ミク")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
+                mock.patch.object(vt, "_thumbinfo", return_value=info), \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": False}):
+            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
+                work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
+        self.assertEqual([], work.songs)
+
+    def test_titles_already_checked_by_vocadb_or_existing_are_skipped(self):
+        work = _work("东北切蒲英")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
+                mock.patch.object(vt, "_thumbinfo") as thumbinfo, \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": True}):
+            # 条目已经建好 → 由分类那条路管
+            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
+                work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
+            # VocaDB 已经核过 → 不用再查稿件
+            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
+                work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
+        thumbinfo.assert_not_called()
+
+    def test_the_switch_turns_the_probe_off(self):
+        work = _work("东北切蒲英")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=False)), \
+                mock.patch.object(vt, "_thumbinfo") as thumbinfo:
+            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
+                work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
+        thumbinfo.assert_not_called()

@@ -72,7 +72,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from config.config import get_config, get_output_path
 from utils import login, nicolog, vocadb, wiki_api
 from utils.helpers import http_get
-from utils.name_converter import get_engine, vocaloid_names
+from utils.name_converter import (engine_names, get_engine, name_to_cat, strip_voice_bank,
+                                  vocaloid_names)
 from utils.producer_template import (DEFAULT_STYLES, POSITION_AFTER_PRODUCER,
                                      clean_title, declared_song_names, insert_into_pages,
                                      remove_template_from_pages, style_params)
@@ -984,15 +985,38 @@ def _songbox_body(text: str) -> str:
     return bodies[0] if bodies else ""
 
 
+def _singer_key(name: str) -> str:
+    """歌姬名归一化后的「同一个人」键：折同形字 → 去声库括注 → 「名字→条目名」映射。
+
+    实测（2026-12-14，用户报模板漏收没有条目的殿堂曲）几种写法以前都认不出来：
+    VocaDB 上 ONE 的实体名是 `OИE`（西里尔 И，签名 `oe` ≠ `one`）、`Fukase (Unknown)`、
+    `GUMI`（条目名 Megpoid）、`神威がくぽ`（条目名 Gackpoid）、`音街ウナ`（条目名音街鳗）。
+    """
+    text = vocadb.normalize_homoglyphs(str(name or "").strip())
+    if not text:
+        return ""
+    base = strip_voice_bank(text).strip()
+    text = base or text
+    mapped = vocaloid_names.get(text, "")
+    return name_to_cat(mapped or text)
+
+
 def _singer_matches(singers: Sequence[str], wanted: str) -> bool:
     """`|演唱 =` 里的名字算不算这位歌姬。
 
     站上写得两种都有：`|演唱 = [[歌爱雪]]`（中文条目名）或 `{{lj|[[歌愛ユキ]]}}`
     （日文名）—— 实测歌爱雪那 142 个多版本条目里有 **34 个只写了日文名**，
     不靠 `vocaloid_names` 归一化就会一律退回第一个 Songbox。
+
+    2026-12-14 起还认「同一个人但写法不同」：折西里尔同形字、去声库括注、
+    走一遍「名字 → 条目名」映射（`OИE`→ONE、`GUMI`→Megpoid、`神威がくぽ`→Gackpoid、
+    `Fukase (Unknown)`→Fukase、`音街ウナ`→音街鳗）。
     """
+    wanted_key = _singer_key(wanted)
     for name in singers:
         if name == wanted or vocaloid_names.get(name, "") == wanted:
+            return True
+        if wanted_key and _singer_key(name) == wanted_key:
             return True
     # 中日文写法对不上、拉丁部分一样的也算（`SF-A2开发代号miki` = `SF-A2 開発コード miki`，
     # 用户 2026-12-13 报 miki 的红链殿堂曲一首都没补）
@@ -1901,6 +1925,177 @@ def _red_link_catalog_limit() -> int:
         return VOCADB_CATALOG_LIMIT
 
 
+def _red_link_full_catalog() -> bool:
+    """核对红链时是否**读整份曲库**（`vocalist_vocadb_full`，默认开）。
+
+    用户 2026-12-14：「生成流程也要走全量」—— 3.3 万首的歌姬只翻最早 6000 首会漏掉
+    一大半红链；曲库按 100 首一片落盘在 `output/vocadb/artist-<id>/`，所以全量只贵第一次。
+    """
+    try:
+        return bool(get_config().vocalist_vocadb_full)
+    except Exception as e:                        # noqa: BLE001 - 配置读不到就按全量
+        logging.debug("读vocalist_vocadb_full失败（按全量处理）：%s", e)
+        return True
+
+
+def _red_link_artist_limit() -> int:
+    """同一位歌姬在 VocaDB 上最多合并几个「唱的人」实体（`vocalist_vocadb_artists`）。"""
+    try:
+        return max(1, int(get_config().vocalist_vocadb_artists))
+    except Exception:                             # noqa: BLE001 - 配置读不到就用默认
+        return 8
+
+
+def _title_variants(title: str) -> List[str]:
+    """标题的常见等价写法：弯引号 `’‘“”`、全角字符（NFKC）。
+
+    实测 `sister’s noise`（弯引号）与站上条目 `sister's noise`（pageid 20400）是同一首，
+    不归一会把已有条目当成红链再补一遍。
+    """
+    text = str(title or "").strip()
+    if not text:
+        return []
+    folded = text
+    for source, target in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"')):
+        folded = folded.replace(source, target)
+    folded = unicodedata.normalize("NFKC", folded).strip()
+    variants: List[str] = []
+    for candidate in (text, folded):
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+    return variants
+
+
+def _pages_exist_loose(titles: Sequence[str]) -> Dict[str, bool]:
+    """`wiki_api.pages_exist()` 的宽松版：主标题查不到时再按标题变体查一次。"""
+    wanted = [str(title or "").strip() for title in titles]
+    result: Dict[str, bool] = {title: False for title in wanted if title}
+    if not result:
+        return {}
+    try:
+        found = wiki_api.pages_exist(list(result))
+    except Exception as e:                        # noqa: BLE001 - 查不到就按都不存在
+        logging.warning("查条目是否存在失败（%s），按都不存在处理", e)
+        return result
+    for title in result:
+        result[title] = bool(found.get(title))
+    probes: List[str] = []
+    variant_map: Dict[str, List[str]] = {}
+    for title in [title for title in result if not result[title]]:
+        for variant in _title_variants(title):
+            if variant == title or variant in result or variant in probes:
+                continue
+            probes.append(variant)
+            variant_map.setdefault(title, []).append(variant)
+    if probes:
+        try:
+            found_variants = wiki_api.pages_exist(probes)
+        except Exception as e:                    # noqa: BLE001 - 变体查不到就算了
+            logging.warning("查标题变体是否存在失败（%s）", e)
+            found_variants = {}
+        for title, variants in variant_map.items():
+            if any(found_variants.get(variant) for variant in variants):
+                result[title] = True
+                logging.info("红链「%s」其实已有条目（只是写法不同），跳过", title)
+    return result
+
+
+# ---------------------------------------------------------------- nicovideo 稿件信息（thumbinfo）
+# 东北切蒲英的 NEUTRINO 殿堂红链是 P 主翻唱：殿堂页**不写 `|歌手 =`**、VocaDB 上也没有
+# 这些歌（实测曲库 447 首只命中 2 条）。唯一能核的是 nicovideo 稿件本身 —— 标题/说明里
+# 几乎都写着歌姬名（25 条样本 24 条命中）。结果按稿件编号缓存，30 天有效。
+THUMBINFO_CACHE_TTL = 30 * 24 * 3600
+
+
+def _thumbinfo_cache_path(video_id: str) -> Optional[Path]:
+    try:
+        return Path(get_output_path()) / "thumbinfo" / f"{video_id}.json"
+    except Exception as e:                        # noqa: BLE001 - 拿不到目录就不缓存
+        logging.debug("取输出目录失败（thumbinfo这次不落盘）：%s", e)
+        return None
+
+
+def _read_thumbinfo_cache(video_id: str) -> Optional[dict]:
+    path = _thumbinfo_cache_path(video_id)
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        age = time.time() - float(data.get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age > THUMBINFO_CACHE_TTL:
+        return None
+    info = data.get("info")
+    return info if isinstance(info, dict) else None
+
+
+def _write_thumbinfo_cache(video_id: str, info: Optional[dict]) -> None:
+    path = _thumbinfo_cache_path(video_id)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"at": time.time(), "info": info}, ensure_ascii=False),
+                             encoding="utf-8")
+        temporary.replace(path)
+    except OSError as e:
+        logging.debug("写thumbinfo缓存失败：%s", e)
+
+
+def _thumbinfo(video_id: str) -> Optional[dict]:
+    """nicovideo 稿件信息（`chart_nico.thumbinfo()` + 本地缓存；失败也缓存成 null）。"""
+    video_id = str(video_id or "").strip()
+    if not video_id:
+        return None
+    cached = _read_thumbinfo_cache(video_id)
+    if cached is not None:
+        return cached
+    try:
+        from utils import chart_nico
+        info = chart_nico.thumbinfo(video_id)
+    except Exception as e:                        # noqa: BLE001 - 站外请求失败不影响生成
+        logging.warning("取nicovideo稿件信息失败（%s）：%s", video_id, e)
+        info = None
+    _write_thumbinfo_cache(video_id, info)
+    return info
+
+
+def _thumbinfo_singer_names(name: str, artists: Sequence[dict] = ()) -> List[str]:
+    """在稿件标题/说明里找歌姬名时的候选写法（越长越优先）。"""
+    candidates: List[str] = [str(name or "").strip()]
+    candidates.extend(_vocadb_artist_names(name))
+    for artist in artists:
+        candidates.append(str(artist.get("name") or "").strip())
+        candidates.extend(str(alias).strip() for alias in artist.get("aliases") or ())
+    extra: List[str] = []
+    for candidate in candidates:
+        base = strip_voice_bank(candidate).strip()
+        if base:
+            extra.append(base)
+        # `AIきりたん` → `きりたん`：翻唱稿件的标题/说明里常只写短名
+        short = re.sub(r"^(?:AI|ai)\s*", "", candidate).strip()
+        if short and short != candidate:
+            extra.append(short)
+    found: List[str] = []
+    for candidate in candidates + extra:
+        text = str(candidate or "").strip()
+        if not text or text in found:
+            continue
+        if len(text) < 3 and not any("\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff"
+                                     for ch in text):
+            continue
+        found.append(text)
+    found.sort(key=len, reverse=True)
+    return found
+
+
 def _vocadb_videos(pvs) -> List[Tuple[str, str]]:
     """VocaDB 的 PV 列表 → 我们的 `(站点, 编号)`（认不出的站点丢掉）。
 
@@ -1936,8 +2131,9 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     返回补进来的条数；VocaDB 被挡 / 网络失败都当「没做成」，不打断生成。
     """
     limit = _red_link_catalog_limit()
+    full = _red_link_full_catalog()
     name = str(work.name or "").strip()
-    if not limit or not name:
+    if (not full and not limit) or not name:
         return 0
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
@@ -1952,18 +2148,31 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         return 0
     if progress is not None:
         progress(f"正在 VocaDB 上核 {len(buckets)} 首红链殿堂 / 传说曲…")
+    artists: List[dict] = []
+    songs: List[dict] = []
     try:
-        artist = vocadb.find_artist(_vocadb_artist_names(name))
-        if not artist:
+        artists = vocadb.find_artists(_vocadb_artist_names(name), _red_link_artist_limit())
+        if artists:
+            # VocaDB 按声库把一位歌姬拆成多个实体（音街鳗 6 个、東北きりたん 10 个）：
+            # 每个实体的曲库都读，按 VocaDB 曲目 id 合并去重（用户 2026-12-14）。
+            merged: Dict[object, dict] = {}
+            for artist in artists:
+                for song in vocadb.artist_catalog(artist.get("id"), limit=limit, full=full,
+                                                  progress=progress):
+                    key = song.get("id") or song.get("name")
+                    if key not in merged:
+                        merged[key] = song
+            songs = list(merged.values())
+            logging.info("红链核对：%s共%d个声库实体，曲库合并后%d首%s", name, len(artists),
+                         len(songs), "（整份）" if full else f"（最早{limit}首）")
+        else:
             logging.info("VocaDB上找不到歌姬「%s」，红链殿堂 / 传说曲这一步跳过", name)
-            return 0
-        songs = vocadb.artist_songs(artist.get("id"), limit, progress=progress)
     except Exception as error:                    # noqa: BLE001 - 被挡 / 网络失败都不该打断生成
         logging.warning("读VocaDB上「%s」的曲库失败（%s），红链殿堂 / 传说曲这一步跳过",
                         name, error)
-        return 0
+        songs = []
     if not songs:
-        return 0
+        return _fill_red_links_from_thumbinfo(work, buckets, set(), name, artists, progress)
     by_pv: Dict[Tuple[str, str], dict] = {}
     for song in songs:
         for video in _vocadb_videos(song.get("pvs") or ()):
@@ -1982,8 +2191,9 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         # 拿它们定位置就写错了 —— 这里每条记录都有 PV 为证，是这位歌姬自己的版本。
         matched.append((title, [entry for entry, _hit in hits], hits[0][1]))
     if not matched:
-        return 0
-    exists = wiki_api.pages_exist([title for title, _entries, _hit in matched])
+        # VocaDB 一条都没核出来 → 还有 nicovideo 稿件信息这条路（东北切蒲英的翻唱稿）
+        return _fill_red_links_from_thumbinfo(work, buckets, set(), name, artists, progress)
+    exists = _pages_exist_loose([title for title, _entries, _hit in matched])
     added = 0
     used: Dict[object, str] = {}      # VocaDB 曲目 id → 已经补进来的标题（同曲不同名时去重）
     for title, entries, found in matched:
@@ -2025,10 +2235,125 @@ def fill_red_links_from_vocadb(work: VocalistWork,
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
+    # VocaDB 里查不到的红链（殿堂页不写歌手 + VocaDB 没记录：东北切蒲英的 NEUTRINO
+    # 翻唱稿就是这种）再按 nicovideo 稿件的标题/说明核一轮。
+    thumb_added = _fill_red_links_from_thumbinfo(work, buckets,
+                                                {title for title, _entries, _hit in matched},
+                                                name, artists, progress)
+    if added or thumb_added:
+        logging.info("红链殿堂 / 传说曲里核出%s的%d首（VocaDB%d首、稿件%d首），已补进模板",
+                     name, added + thumb_added, added, thumb_added)
+        # 稿件那一步自己会往 summary 里记一条，这里只补 VocaDB 核出的那条
+        if added:
+            work.summary = "；".join(filter(None, [work.summary,
+                                                  f"VocaDB 核出 {added} 首红链殿堂 / 传说曲"]))
+    return added + thumb_added
+
+
+def _thumbinfo_song_title(info: dict) -> str:
+    """从稿件标题里去掉【歌姬】之类的前缀，剩下的当候选日文曲名。"""
+    title = str((info or {}).get("title") or "").strip()
+    return re.sub(r"^【[^】]*】\s*", "", title).strip() or title
+
+
+def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[HallEntry]],
+                                   skip_titles: Sequence[str], name: str,
+                                   artists: Sequence[dict] = (), progress=None) -> int:
+    """VocaDB 曲库里也查不到的红链：按 nicovideo 稿件的**标题 / 说明**核对歌姬。
+
+    东北切蒲英的 NEUTRINO 殿堂红链全是 P 主翻唱：殿堂页**不写 `|歌手 =`**（所以
+    `fill_red_links_from_vocadb()` 的 VocaDB 那条路一条都认不出来，曲库 447 首只命中 2 条），
+    但稿件标题/说明里几乎都写着歌姬名（实测 25 条样本 24 条命中，见
+    `users/东北切蒲英` 那次排查）。只对**殿堂页给了 niconico 稿件编号**的红链做，
+    命中就补进模板并写进待复核、备注里写清「按稿件标题/说明判定」——用户能逐条删。
+    开关：`vocalist_thumbinfo_probe`（默认开）。
+    """
+    try:
+        enabled = bool(get_config().vocalist_thumbinfo_probe)
+    except Exception as e:                        # noqa: BLE001 - 配置读不到就按开启
+        logging.debug("读vocalist_thumbinfo_probe失败（按开启处理）：%s", e)
+        enabled = True
+    if not enabled:
+        return 0
+    name = str(name or "").strip()
+    if not name or not buckets:
+        return 0
+    pending: Dict[str, List[HallEntry]] = {}
+    for title, entries in buckets.items():
+        if title in skip_titles:
+            continue                          # VocaDB 那条路已经核过了
+        nico = [entry for entry in entries
+                if any(str(station) == STATION_NICO and str(pv).strip()
+                       for station, pv in entry.pvs)]
+        if nico:
+            pending[title] = nico
+    if not pending:
+        return 0
+    known = {str(song.title or "").strip() for song in work.songs}
+    known |= {str(song.ja or "").strip() for song in work.songs}
+    pending = {title: entries for title, entries in pending.items() if title not in known}
+    if not pending:
+        return 0
+    candidates = _thumbinfo_singer_names(name, artists)
+    if not candidates:
+        return 0
+    if progress is not None:
+        progress(f"正在按 nicovideo 稿件信息核 {len(pending)} 首红链殿堂 / 传说曲…")
+    exists = _pages_exist_loose(list(pending))
+    matched: List[Tuple[str, List[HallEntry], dict]] = []
+    for title, entries in pending.items():
+        if exists.get(title):
+            continue                          # 条目已经有了 —— 由分类那条路管
+        for entry in entries:
+            video_id = next((str(pv).strip() for station, pv in entry.pvs
+                             if str(station) == STATION_NICO and str(pv).strip()), "")
+            info = _thumbinfo(video_id)
+            if not info:
+                continue
+            haystack = f"{info.get('title') or ''}\n{info.get('description') or ''}".casefold()
+            if any(candidate.casefold() in haystack for candidate in candidates):
+                matched.append((title, [entry], info))
+                break
+    if not matched:
+        return 0
+    added = 0
+    used: Dict[str, str] = {}
+    for title, entries, info in matched:
+        if title in known:
+            continue
+        ja = next((entry.ja for entry in entries if entry.ja and entry.ja != title), "")
+        ja = ja or _thumbinfo_song_title(info) or title
+        key = f"{info.get('id') or ''}:{title}"
+        if key in used or ja in known:
+            continue
+        used[key] = title
+        date = str(info.get("date_utc8") or "")[:10] or str(info.get("date_jst") or "")[:10]
+        song = VocalistSong(title=title, ja=ja, year=date[:4], date=date, page_exists=False,
+                            cover=any(entry.cover for entry in entries),
+                            source="殿堂页（稿件核对）")
+        _fill_from_hall(song, entries)
+        _drop_youtube_hall(song, None, entries)
+        # `source` 最后写：`_fill_from_hall()` 会把它覆盖成「殿堂页：<页面>」
+        song.source = "殿堂页（稿件核对）"
+        song.note = "；".join(filter(None, [
+            f"殿堂页（{entries[0].page}）上写着这首歌，但条目还没建（红链）、"
+            f"殿堂页也没写「歌手」；VocaDB 曲库里也查不到，按 nicovideo 稿件"
+            f"{info.get('id') or ''}（{info.get('title') or ''}）的标题/说明核到是"
+            f"{name}唱的，按原样补进来",
+            song.note]))
+        song.flag = song.note + ("" if song.year else "；取不到投稿年（拆分成年份子页时要你指定）")
+        work.songs.append(song)
+        known.add(title)
+        known.add(ja)
+        added += 1
+        if len(work.flags) < MAX_FLAGS:
+            work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
+                               "rank": song.rank, "station": "、".join(song.all_stations),
+                               "year": song.year})
     if added:
-        logging.info("红链殿堂 / 传说曲里VocaDB核出%s的%d首，已补进模板", name, added)
+        logging.info("红链殿堂 / 传说曲里按稿件信息核出%s的%d首，已补进模板", name, added)
         work.summary = "；".join(filter(None, [work.summary,
-                                             f"VocaDB 核出 {added} 首红链殿堂 / 传说曲"]))
+                                             f"按稿件信息核出 {added} 首红链殿堂 / 传说曲"]))
     return added
 
 
@@ -2273,6 +2598,71 @@ def resolve_vocalist_redirect(name: str) -> str:
     return target
 
 
+def _hall_engines(engine: str, facts: Optional[Dict[str, SongFact]] = None) -> List[str]:
+    """要抓殿堂 / 传说 / 神话页的引擎：主引擎 + 现有条目荣誉题头里**实际出现**的引擎。
+
+    音街鳗主引擎是 VOICEROID，荣誉却多在 VOCALOID（样例 12 首里 9 首题头写 VOCALOID）；
+    Megpoid 主引擎 Synthesizer V、荣誉多在 VOCALOID；东北切蒲英主引擎 CeVIO（`name_converter`
+    的 CeVIO 表优先于 NEUTRINO），荣誉全在 NEUTRINO —— 只抓主引擎会一张殿堂页都读不到，
+    红链曲自然全漏（用户 2026-12-14：「生成流程也要走全量」）。
+    除主引擎外最多再抓 `vocalist_hall_extra_engines`（默认 2）个出现最多的引擎。
+    """
+    engines = [str(engine or "").strip()] if str(engine or "").strip() else []
+    try:
+        extra = max(0, int(get_config().vocalist_hall_extra_engines))
+    except Exception as e:                        # noqa: BLE001 - 配置读不到就用默认
+        logging.debug("读vocalist_hall_extra_engines失败（用默认2个）：%s", e)
+        extra = 2
+    if not extra or not facts:
+        return engines or ["VOCALOID"]
+    counts: Dict[str, int] = {}
+    for fact in facts.values():
+        for name in getattr(fact, "engines", ()) or ():
+            text = str(name or "").strip()
+            if text:
+                counts[text] = counts.get(text, 0) + 1
+    known = engine_names()
+    # `engine_names()` 里没有 VOCALOID（它是 `get_engine()` 的默认值）：可荣誉题头最常写
+    # 的就是 VOCALOID（实测音街鳗 12 首样例里 9 首写 VOCALOID、Megpoid 也一样），
+    # 漏掉它 = 音街鳗 / Megpoid 的 VOCALOID 殿堂页一张都不抓（用户 2026-12-14）。
+    known = list(known) + ([] if "VOCALOID" in known else ["VOCALOID"])
+    order = {name: index for index, name in enumerate(known)}
+    ranked = sorted(((count, -order.get(name, len(order)), name)
+                     for name, count in counts.items() if name in order), reverse=True)
+    for _count, _rank, name in ranked:
+        if len(engines) >= 1 + extra:
+            break
+        if name not in engines:
+            engines.append(name)
+    if not engines:
+        engines = ["VOCALOID"]
+    if len(engines) > 1:
+        logging.info("殿堂页按主引擎+荣誉题头里出现的引擎抓：%s", " / ".join(engines))
+    return engines
+
+
+def _fetch_halls_merged(engines: Sequence[str],
+                        progress=None) -> Tuple[List[HallEntry], List[str]]:
+    """按几个引擎抓殿堂页并合并（同一个页面、同一条记录只算一次）。"""
+    entries: List[HallEntry] = []
+    pages: List[str] = []
+    seen_pages: set = set()
+    seen_entries: set = set()
+    for engine in engines:
+        got_entries, got_pages = fetch_halls(engine, progress)
+        for page in got_pages:
+            if page not in seen_pages:
+                seen_pages.add(page)
+                pages.append(page)
+        for entry in got_entries:
+            key = (entry.page, entry.title, entry.ja, entry.rank, entry.station, entry.pvs)
+            if key in seen_entries:
+                continue
+            seen_entries.add(key)
+            entries.append(entry)
+    return entries, pages
+
+
 def prepare_work(name: str, split: bool = False, progress=None,
                  max_songs: int = MAX_SONGS, subpages_only: bool = False,
                  other_years: bool = False, vocadb: bool = True) -> VocalistWork:
@@ -2342,11 +2732,14 @@ def prepare_work(name: str, split: bool = False, progress=None,
                          "（要先手工把分类拆一遍）")
     logging.info("分类%s有%d首曲子", category, len(titles))
     if progress is not None:
-        progress(f"分类里有 {len(titles)} 首曲子；正在读 {work.engine} 的殿堂 / 传说 / 神话页面…")
-    hall_entries, hall_pages = fetch_halls(work.engine, progress)
-    if progress is not None:
-        progress("正在读歌曲条目（站点、荣誉题头、日文名）…")
+        progress(f"分类里有 {len(titles)} 首曲子；正在读歌曲条目（站点、荣誉题头、日文名）…")
+    # 先读条目再抓殿堂页：条目荣誉题头里写了歌曲实际用的引擎（音街鳗多在 VOCALOID、
+    # 东北切蒲英在 NEUTRINO），只抓主引擎会漏掉整张殿堂页（用户 2026-12-14）。
     facts = fetch_song_facts(titles, progress, vocalist=name)
+    engines = _hall_engines(work.engine, facts)
+    if progress is not None:
+        progress(f"正在读 {' / '.join(engines)} 的殿堂 / 传说 / 神话页面…")
+    hall_entries, hall_pages = _fetch_halls_merged(engines, progress)
     classify(work, hall_entries, facts, titles)
     if vocadb:
         # 红链：去 VocaDB 补投稿年 / 核红链合唱曲的歌姬名单（用户 2026-10-01）

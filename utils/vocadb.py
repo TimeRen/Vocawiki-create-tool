@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 import time
 import urllib
@@ -745,14 +746,33 @@ _ARTIST_BUCKET = "artists"
 _LATIN_TOKEN_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z\-]*")
 _VOICE_TYPES = frozenset(VOICE_ARTIST_TYPES)
 
+# 西里尔 / 希腊字母里**长得和拉丁字母一模一样**的那些：VocaDB 上 ONE 写成 `OИE`
+# （И 是西里尔字母），签名会把 `ONE` 算成 `oe`，于是她的红链殿堂曲一条都补不上
+# （用户 2026-12-14 报「ONE 的模板没有收录没有条目的歌曲」）。按**长相**折回拉丁字母。
+_HOMOGLYPHS = str.maketrans({
+    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "І": "I", "Ј": "J",
+    "К": "K", "М": "M", "О": "O", "Р": "P", "Ѕ": "S", "Т": "T", "У": "Y",
+    "Х": "X", "И": "N", "а": "a", "в": "b", "с": "c", "е": "e", "н": "h",
+    "і": "i", "ј": "j", "к": "k", "м": "m", "о": "o", "р": "p", "ѕ": "s",
+    "т": "t", "у": "y", "х": "x", "и": "n",
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K",
+    "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+})
+
+
+def normalize_homoglyphs(text) -> str:
+    """把「长得像拉丁字母的西里尔 / 希腊字母」折回拉丁字母（`OИE` → `ONE`）。"""
+    return str(text or "").translate(_HOMOGLYPHS)
+
 
 def latin_signature(text) -> str:
     """名字里的拉丁字母/数字（小写、去符号），用来跨中日文写法认人。
 
     VocaDB 上叫 `SF-A2 開発コード miki`，站上条目叫「SF-A2开发代号miki」——
     「开発/開発/开发代号」这些字谁跟谁都不一样，但拉丁部分 `SF-A2`、`miki` 是一样的。
+    西里尔 / 希腊的同形字先折回拉丁字母（`OИE` → `ONE`，用户 2026-12-14 报的 ONE）。
     """
-    return re.sub(r"[^0-9a-z]", "", str(text or "").lower())
+    return re.sub(r"[^0-9a-z]", "", normalize_homoglyphs(text).lower())
 
 
 def _latin_tokens(text) -> List[str]:
@@ -895,6 +915,117 @@ def _find_artist_by_latin(wanted: List[str], items_of) -> Optional[dict]:
             "aliases": aliases, "type": str(best.get("artistType") or "")}
 
 
+def _artist_base(name: str) -> str:
+    """歌姬名去掉末尾的声库 / 版本括注：`Fukase (Unknown)` → `Fukase`。
+
+    VocaDB 把同一位歌姬的每个声库都建成独立的「唱的人」实体，名字尾巴上挂着括注
+    （`音街ウナ (Vocaloid)`、`東北きりたん (NEUTRINO)`）。只按**完全相等**认人时这些实体
+    一个都合并不上（用户 2026-12-14 报音街鳗的曲库只读到 7 首）。
+    """
+    text = str(name or "").strip()
+    while True:
+        stripped = re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", text).strip()
+        if stripped == text or not stripped:
+            return text
+        text = stripped
+
+
+_ARTIST_TYPE_ORDER = ("Vocaloid", "CeVIO", "SynthesizerV", "NEUTRINO", "VoiSona",
+                      "VOICEPEAK", "Voicepeak", "UTAU", "Voiceroid", "VOICEVOX",
+                      "AIVOICE", "ACEVirtualSinger", "NewType", "OtherVoiceSynthesizer")
+
+
+def find_artists(candidates, limit: int = 8) -> List[dict]:
+    """按名字在 VocaDB 上找出**所有**「唱的人」实体（同一位歌姬往往有好几个声库实体）。
+
+    `find_artist()` 只挑一个（名字 / 别名完全相等），够回答「这条 PV 是谁唱的」；
+    但 VocaDB 按声库把同一位歌姬拆成多个实体，只挑一个会把曲库砍掉大半 ——
+    实测音街鳗 6 个实体（被挑中的那个只有 7 首，合并后 4436 首）、東北きりたん 10 个、
+    足立レイ 10 多个、Megpoid / Fukase 各好几个（用户 2026-12-14 报「模板没有收录
+    没有条目的歌曲」，根因就是这个）。
+
+    选人条件：`artistType` 是「唱的人」，且「名字 / 别名完全相等」**或**「去掉括注后相等」
+    （`Fukase (Unknown)`、`音街ウナ (Vocaloid)`）。排序：完全相等 > 别名 / 括注相等，
+    同档按引擎主流程度；最多返回 `limit` 个。查不到返回空表；
+    被人机校验挡住时抛 `VocadbBlocked`（调用方当「这一步没做成」）。
+    """
+    wanted = [str(name or "").strip() for name in
+              ([candidates] if isinstance(candidates, str) else list(candidates or []))]
+    wanted = [name for name in dict.fromkeys(wanted) if name]
+    if not wanted:
+        return []
+    try:
+        limit = max(0, int(limit or 0))
+    except (TypeError, ValueError):
+        limit = 0
+    if not limit:
+        return []
+    cache_key = "artists:" + "|".join(wanted)
+    cached = _cache_lookup(_ARTIST_BUCKET, cache_key)
+    if isinstance(cached, list):
+        return [item for item in cached if isinstance(item, dict)][:limit]
+
+    def items_of(name: str, mode: str) -> list:
+        response = vocadb_get(VOCADB_ARTIST_QUERY_URL, params={
+            "query": name, "lang": "Default", "maxResults": 25,
+            "fields": "AdditionalNames", "nameMatchMode": mode})
+        return response.json().get("items") or []
+
+    bases = {_artist_base(name) for name in wanted}
+    ranked: Dict[int, Tuple[tuple, dict]] = {}
+    for name in wanted:
+        base_of_name = _artist_base(name)
+        for mode in ("Auto", "Exact"):
+            found_here = False
+            try:
+                items = items_of(name, mode)
+            except VocadbBlocked:
+                raise
+            except Exception as e:            # noqa: BLE001 - 网络抖动：用已经找到的
+                logging.warning("在VocaDB上找艺术家「%s」失败：%s", name, e)
+                items = []
+            for item in items:
+                if not item.get("id"):
+                    continue
+                artist_type = str(item.get("artistType") or "")
+                if artist_type not in _VOICE_TYPES:
+                    continue                  # 同名的 P主 / 插画师不要
+                title = str(item.get("name") or "").strip()
+                aliases = [str(alias).strip() for alias in
+                           parse_additional_names(item.get("additionalNames"))]
+                base = _artist_base(title)
+                exact = title == name
+                alias_hit = name in aliases
+                base_hit = base == base_of_name or base in bases or any(
+                    _artist_base(alias) == base_of_name for alias in aliases)
+                if not (exact or alias_hit or base_hit):
+                    continue
+                try:
+                    order = _ARTIST_TYPE_ORDER.index(artist_type)
+                except ValueError:
+                    order = len(_ARTIST_TYPE_ORDER)
+                rank = (exact, alias_hit or base_hit, -order)
+                key = int(item.get("id"))
+                if key not in ranked or rank > ranked[key][0]:
+                    ranked[key] = (rank, item)
+                found_here = True
+            if found_here:
+                break                         # Auto 已经找到唱的人，不必再 Exact 查一遍
+    if not ranked:
+        return []
+    artists = []
+    for _rank, item in sorted(ranked.values(), key=lambda pair: pair[0], reverse=True)[:limit]:
+        artists.append({"id": item.get("id"),
+                        "name": str(item.get("name") or "").strip() or wanted[0],
+                        "aliases": parse_additional_names(item.get("additionalNames")),
+                        "type": str(item.get("artistType") or "")})
+    _load_cache()[_ARTIST_BUCKET][cache_key] = {"at": time.time(), "value": artists}
+    _save_cache()
+    logging.info("VocaDB上「%s」对应%d个唱的人实体：%s", " / ".join(wanted), len(artists),
+                 "、".join(f"{artist['name']}({artist['type']})" for artist in artists))
+    return artists
+
+
 def _artist_song(item: dict) -> dict:
     """VocaDB 歌曲列表项 → 歌姬模板要的四个字段（名字 / 投稿日期 / 歌姬 / PV）。"""
     names = [str(item.get("defaultName") or "").strip(), str(item.get("name") or "").strip()]
@@ -910,73 +1041,338 @@ def _artist_song(item: dict) -> dict:
                          for pv in item.get("pvs") or [])}
 
 
-def artist_songs(artist_id, limit: int = 0, progress=None) -> List[dict]:
-    """这位艺术家在 VocaDB 上的歌曲 → 精简条目（最多 `limit` 首，**从旧到新**取）。
+# 歌姬曲库的**分片缓存**：VocaDB 的 `/api/songs` 一次最多回 100 条，像「镜音铃」这种
+# 3.3 万首的歌姬一次翻完要 300 多次请求、6 分钟，中途一断整份作废（用户 2026-12-14 问
+# 「怎么读 33283 首」）。所以改成一片一片落盘：
+#
+#     output/vocadb/artist-<id>/manifest.json      ← 总数、已读分片表、更新时间
+#     output/vocadb/artist-<id>/chunk-<start>.json ← 每 100 首一片
+#
+# 拿到一片就**原子写盘**（先写 .tmp 再 `os.replace`），被限速 / 断线 / 关程序都不丢已读部分；
+# 下次从缺口接着读。`python -m utils.vocadb --prefetch <歌姬>` 可以专门预读整份曲库。
+ARTIST_CHUNK_DIR = "vocadb"
+# 单片多久算过期（VocaDB 数据不常变，30 天足够；过期就重读这一片）
+ARTIST_CHUNK_TTL = 30 * 24 * 3600
+# 清单（主要为了 totalCount）7 天重问一次
+ARTIST_MANIFEST_TTL = 7 * 24 * 3600
 
-    每条 `{'name','date','singers','pvs'}`（外加 `id`，同曲不同名时用来去重）。为什么要自己列
-    曲库：殿堂 / 传说页上的红链曲子只给了 PV 编号（`|nnd_id = sm…`）、**没给歌姬**，
-    维基上也没有别的地方说得清它属于谁；拿这些编号去**这位歌姬自己的曲库**里对，就能认出来
-    （见 `vocalist_template.fill_red_links_from_vocadb()`，用户 2026-10-12）。
 
-    ⚠️ `sort=PublishDate` 是**从新到旧**，所以从 `max(0, 总数 - limit)` 开始翻 ——
-    红链集中在早年（实测 VOCALOID 殿堂页 3506 条红链里 2007~2012 占 44%），这样最划算。
-    结果按（歌姬, limit）缓存在本地 7 天（`output/vocadb_cache.json`），重复生成不用再翻一遍。
-    被人机校验挡住时抛 `VocadbBlocked`。
+def _artist_root() -> Optional[Path]:
+    try:
+        return Path(get_output_path()) / ARTIST_CHUNK_DIR
+    except Exception as e:                        # noqa: BLE001 - 拿不到目录就不落盘
+        logging.debug("取输出目录失败（歌姬曲库这次不落盘）：%s", e)
+        return None
+
+
+def _artist_dir(artist_id) -> Optional[Path]:
+    """`output/vocadb/artist-<id>/`（id 里的特殊字符换成 `-`）。"""
+    root = _artist_root()
+    if root is None:
+        return None
+    value = re.sub(r"[^0-9A-Za-z_-]+", "-", str(artist_id or "").strip()) or "unknown"
+    return root / f"artist-{value}"
+
+
+def _read_json_file(path: Optional[Path]) -> Optional[dict]:
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        logging.debug("读曲库缓存%s失败（当作没有）：%s", path, e)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_json_file(path: Optional[Path], data: dict) -> None:
+    """原子写 JSON：先写 `.tmp` 再 `os.replace`，断电也不会留下半个文件。"""
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError as e:
+        logging.debug("写曲库缓存%s失败（忽略）：%s", path, e)
+
+
+def _manifest_path(artist_id) -> Optional[Path]:
+    folder = _artist_dir(artist_id)
+    return None if folder is None else folder / "manifest.json"
+
+
+def _chunk_path(artist_id, start: int) -> Optional[Path]:
+    folder = _artist_dir(artist_id)
+    return None if folder is None else folder / f"chunk-{int(start)}.json"
+
+
+def _write_manifest(artist_id, manifest: dict) -> None:
+    _write_json_file(_manifest_path(artist_id), manifest)
+
+
+def _artist_params(artist_id) -> dict:
+    """列歌姬曲库的查询参数（与 `artist_songs()` 以前手写的那份一致）。"""
+    return {"artistId[]": str(artist_id), "artistParticipationStatus": "Everything",
+            "onlyWithPvs": "true", "fields": "Artists,PVs", "sort": "PublishDate",
+            "getTotalCount": "true", "lang": "Default"}
+
+
+def _daily_budget() -> int:
+    """配置里的 `vocadb_daily_budget`（0 = 不限制）。"""
+    try:
+        value = get_config().vocadb_daily_budget
+    except Exception as e:                        # noqa: BLE001 - 配置读不到就用默认
+        logging.debug("读vocadb_daily_budget失败（用默认值）：%s", e)
+        value = 1200
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 1200
+
+
+def _budget_used() -> int:
+    """今天已经向 VocaDB 发了多少次请求（`_before_request()` 记的账）。"""
+    budget = _load_cache().get("requests") or {}
+    if budget.get("date") != _budget_key():
+        return 0
+    try:
+        return max(0, int(budget.get("count") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _budget_left() -> int:
+    """今日还剩多少次请求（-1 = 不限制）。"""
+    budget = _daily_budget()
+    return -1 if budget <= 0 else max(0, budget - _budget_used())
+
+
+def _artist_total(artist_id) -> int:
+    """这位艺术家在 VocaDB 上有多少首带 PV 的歌（一次请求，`maxResults=1`）。"""
+    try:
+        response = vocadb_get(VOCADB_SONG_QUERY_URL,
+                              params={**_artist_params(artist_id), "start": "0",
+                                      "maxResults": "1"})
+        return max(0, int(response.json().get("totalCount") or 0))
+    except VocadbBlocked:
+        raise
+    except Exception as e:                        # noqa: BLE001 - 取不到就当没有曲库
+        logging.warning("读VocaDB上artist %s的曲库总数失败：%s", artist_id, e)
+        return 0
+
+
+def _legacy_complete_total(artist_id) -> Optional[int]:
+    """旧版整份缓存里有没有「整份曲库」→ 有就返回曲库总数（省掉一次联网）。
+
+    旧版的 key 是 `<artist_id>:<limit>`、只留**最早 limit 首**：读到 `limit` 首还没完
+    （`len == limit`）说明曲库更大、总数未知；`len < limit` 说明已经读到尾了，
+    条数就是总数（实测 ONE `31062:6000` 存了 1786 首、东北切蒲英 `36207:6000` 存了 447 首）。
+    """
+    bucket = _load_cache().get(_ARTIST_BUCKET) or {}
+    prefix = f"{artist_id}:"
+    for key, entry in bucket.items():
+        if not (isinstance(key, str) and key.startswith(prefix)
+                and isinstance(entry, dict) and isinstance(entry.get("value"), list)):
+            continue
+        try:
+            limit = int(key[len(prefix):] or 0)
+        except ValueError:
+            continue
+        songs = [song for song in entry.get("value") or [] if isinstance(song, dict)]
+        if songs and limit and len(songs) < limit:
+            return len(songs)
+    return None
+
+
+def _artist_manifest(artist_id) -> dict:
+    """读这位艺术家的曲库清单（`totalCount` 过期就重问一次；分片表原样保留）。"""
+    manifest = _read_json_file(_manifest_path(artist_id)) or {}
+    fresh = time.time() - float(manifest.get("updated", 0) or 0) <= ARTIST_MANIFEST_TTL
+    if not fresh or not manifest.get("total"):
+        # 先看旧版整份缓存能不能直接迁移：断网时代也能接着用以前的曲库（用户 2026-12-14）。
+        total = 0 if manifest.get("chunks") else (_legacy_complete_total(artist_id) or 0)
+        if total <= 0:
+            total = _artist_total(artist_id)
+        manifest.update({"version": 1, "artistId": str(artist_id), "total": total,
+                         "updated": time.time()})
+        if total > 0 and not manifest.get("chunks"):
+            manifest["chunks"] = _migrate_legacy_artist_cache(artist_id, total)
+        _write_manifest(artist_id, manifest)
+    manifest.setdefault("version", 1)
+    manifest.setdefault("artistId", str(artist_id))
+    chunks = manifest.get("chunks")
+    manifest["chunks"] = chunks if isinstance(chunks, dict) else {}
+    return manifest
+
+
+def _chunk_covering(chunks: Dict[int, int], position: int) -> Optional[Tuple[int, int]]:
+    """`position` 落在哪个分片里 → `(起始, 长度)`；没落进任何分片返回 `None`。"""
+    for start in sorted(chunks):
+        length = chunks[start]
+        if start <= position < start + length:
+            return start, length
+        if start > position:
+            break
+    return None
+
+
+def _read_chunk(artist_id, start: int) -> Optional[List[dict]]:
+    """读一片曲库（过期 / 读坏都返回 `None`，调用方会重读这一片）。"""
+    data = _read_json_file(_chunk_path(artist_id, start))
+    if not isinstance(data, dict):
+        return None
+    if time.time() - float(data.get("at", 0) or 0) > ARTIST_CHUNK_TTL:
+        return None
+    songs = data.get("songs")
+    return [song for song in songs if isinstance(song, dict)] if isinstance(songs, list) else None
+
+
+def _write_chunk(artist_id, start: int, songs: Sequence[dict]) -> None:
+    """拿到一片就立刻落盘（断了也只丢这一片）。"""
+    _write_json_file(_chunk_path(artist_id, start), {"at": time.time(),
+                                                     "songs": list(songs)})
+
+
+def _migrate_legacy_artist_cache(artist_id, total: int) -> Dict[int, int]:
+    """旧版是「整份缓存进 `vocadb_cache.json`（key=`<id>:<limit>`）」→ 切成分片。
+
+    迁移后旧 key 删掉；只有读完的那一份才会被旧版缓存，所以它的长度能对上
+    「最早的 N 首」（`start = max(0, total - 长度)`）。
+    """
+    bucket = _load_cache().setdefault(_ARTIST_BUCKET, {})
+    prefix = f"{artist_id}:"
+    legacy = [(key, entry) for key, entry in bucket.items()
+              if isinstance(key, str) and key.startswith(prefix)
+              and isinstance(entry, dict) and isinstance(entry.get("value"), list)]
+    if not legacy:
+        return {}
+    key, entry = max(legacy, key=lambda pair: len(pair[1].get("value") or []))
+    songs = [song for song in entry.get("value") or [] if isinstance(song, dict)]
+    for old_key, _entry in legacy:
+        bucket.pop(old_key, None)
+    _save_cache()
+    if not songs:
+        return {}
+    start = max(0, total - len(songs))
+    chunks: Dict[int, int] = {}
+    for offset in range(0, len(songs), ARTIST_SONG_BATCH):
+        piece = songs[offset:offset + ARTIST_SONG_BATCH]
+        _write_chunk(artist_id, start + offset, piece)
+        chunks[start + offset] = len(piece)
+    logging.info("把VocaDB旧版整份曲库缓存切成%d片（artist %s，%d首）",
+                 len(chunks), artist_id, len(songs))
+    return chunks
+
+
+def _read_chunks(artist_id, chunks: Dict[int, int], start_from: int, end: int) -> List[dict]:
+    """把落在 `[start_from, end)` 里的分片按顺序拼起来（缺片跳过）。"""
+    songs: List[dict] = []
+    for start in sorted(chunks):
+        length = chunks[start]
+        if start + length <= start_from or start >= end:
+            continue
+        chunk = _read_chunk(artist_id, start)
+        if not chunk:
+            continue
+        songs.extend(chunk[max(0, start_from - start):])
+    return songs
+
+
+def artist_catalog(artist_id, limit: int = 0, progress=None, full: bool = False) -> List[dict]:
+    """这位艺术家的曲库 → 精简条目（`full=True` 读整份；否则读**最早** `limit` 首）。
+
+    分片落盘 + 断点续读：每片 100 首，拿到就写 `output/vocadb/artist-<id>/chunk-<start>.json`，
+    已有分片不再请求；今天请求数到 `vocadb_daily_budget` 就先停，日志告诉你明天用
+    `python -m utils.vocadb --prefetch <歌姬>` 接着读（用户 2026-12-14）。
     """
     artist = str(artist_id or "").strip()
     try:
         limit = max(0, int(limit or 0))
     except (TypeError, ValueError):
         limit = 0
-    if not artist or not limit:
+    if not artist or (not limit and not full):
         return []
-    key = f"{artist}:{limit}"
-    cached = _cache_lookup(_ARTIST_BUCKET, key)
-    if isinstance(cached, list):
-        logging.info("VocaDB曲库命中缓存（artist %s，%d首）", artist, len(cached))
-        return [item for item in cached if isinstance(item, dict)]
-    params = {"artistId[]": artist, "artistParticipationStatus": "Everything",
-              "onlyWithPvs": "true", "fields": "Artists,PVs", "sort": "PublishDate",
-              "getTotalCount": "true", "lang": "Default"}
-    try:
-        first = vocadb_get(VOCADB_SONG_QUERY_URL,
-                           params={**params, "start": "0", "maxResults": "1"})
-        total = int(first.json().get("totalCount") or 0)
-    except VocadbBlocked:
-        raise
-    except Exception as e:                        # noqa: BLE001 - 取不到就当没有曲库
-        logging.warning("读VocaDB上artist %s的曲库失败：%s", artist, e)
-        return []
+    manifest = _artist_manifest(artist)
+    total = int(manifest.get("total") or 0)
     if total <= 0:
         return []
-    start, target, songs = max(0, total - limit), min(total, limit), []
-    while len(songs) < target:
+    start_from, end = (0, total) if full else (max(0, total - limit), total)
+    chunks = {int(key): int(value) for key, value in (manifest.get("chunks") or {}).items()
+              if str(key).isdigit() and str(value).isdigit()}
+    if not chunks:
+        chunks = _migrate_legacy_artist_cache(artist, total)
+    fetched = 0
+    position = start_from
+    while position < end:
+        covering = _chunk_covering(chunks, position)
+        if covering is not None and _read_chunk(artist, covering[0]) is not None:
+            position = covering[0] + covering[1]
+            continue
+        if covering is not None:                  # 分片过期 / 读坏了：丢掉重读
+            chunks.pop(covering[0], None)
+        if _budget_left() == 0:
+            logging.warning("今天已经向VocaDB发了%d次请求（上限%s次），曲库先停在这里："
+                            "artist %s，已读%d/%d首；明天用 "
+                            "`python -m utils.vocadb --prefetch %s` 接着读",
+                            _budget_used(), _daily_budget(), artist,
+                            len(_read_chunks(artist, chunks, start_from, end)),
+                            end - start_from, artist)
+            break
+        width = min(ARTIST_SONG_BATCH, end - position)
         try:
             response = vocadb_get(VOCADB_SONG_QUERY_URL, params={
-                **params, "start": str(start), "maxResults": str(ARTIST_SONG_BATCH)})
+                **_artist_params(artist), "start": str(position),
+                "maxResults": str(width)})
         except VocadbBlocked:
             raise
         except Exception as e:                    # noqa: BLE001 - 中途失败就用已经拿到的
-            logging.warning("读VocaDB曲库（%s，start=%s）失败：%s", artist, start, e)
+            logging.warning("读VocaDB曲库（%s，start=%s）失败：%s", artist, position, e)
             break
         items = response.json().get("items") or []
         if not items:
             break
-        songs.extend(_artist_song(item) for item in items)
+        chunk = [_artist_song(item) for item in items]
+        _write_chunk(artist, position, chunk)
+        chunks[position] = len(chunk)
+        manifest["chunks"] = {str(key): value for key, value in chunks.items()}
+        manifest["updated"] = time.time()
+        _write_manifest(artist, manifest)
+        fetched += len(chunk)
+        position += len(chunk)
         if progress is not None:
-            progress(f"正在读 VocaDB 上这位歌姬的曲库（{len(songs)}/{target} 首）…")
-        start += len(items)
-    # ⚠️ **只缓存翻完的那一份**：中途被挡 / 网络抖动拿到的半份缓存 7 天，下次再跑漏掉的歌
-    # 会一直是漏的（用户那边是走代理的，抖动不少）
-    if len(songs) >= target:
-        _load_cache()[_ARTIST_BUCKET][key] = {"at": time.time(), "value": songs}
-        _save_cache()
-        logging.info("VocaDB曲库：artist %s共%d首，读了最早的%d首",
-                     artist, total, len(songs))
-    elif songs:
-        logging.warning("VocaDB曲库只读到%d/%d首（可能被挡 / 网络抖动），这次先按它来",
-                        len(songs), target)
-    return songs
+            progress(f"正在读 VocaDB 上这位歌姬的曲库"
+                     f"（{len(_read_chunks(artist, chunks, start_from, end))}"
+                     f"/{end - start_from} 首）…")
+    songs = _read_chunks(artist, chunks, start_from, end)
+    seen = set()
+    unique: List[dict] = []
+    for song in songs:
+        key = song.get("id") or song.get("name")
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(song)
+    if unique:
+        logging.info("VocaDB曲库：artist %s共%d首，已读%d首（%d片%s）",
+                     artist, total, len(unique), len(chunks),
+                     f"，本次新读{fetched}首" if fetched else "")
+    return unique
+
+
+def artist_songs(artist_id, limit: int = 0, progress=None) -> List[dict]:
+    """这位艺术家在 VocaDB 上**最早**的 `limit` 首曲子 → 精简条目（旧接口，保留）。
+
+    每条 `{'name','id','date','singers','pvs'}`。为什么要自己列曲库：殿堂 / 传说页上的
+    红链曲子只给了 PV 编号（`|nnd_id = sm…`）、**没给歌姬**，拿这些编号去这位歌姬自己的
+    曲库里对，就能认出来（见 `vocalist_template.fill_red_links_from_vocadb()`）。
+
+    ⚠️ 内部改成 `artist_catalog()` 的分片缓存：以前「翻完才存」，翻到一半断线整份作废
+    （用户 2026-12-14 问「怎么读 33283 首」）；现在是每 100 首一片、断了接着读。
+    被人机校验挡住时抛 `VocadbBlocked`。
+    """
+    return artist_catalog(artist_id, limit=limit, progress=progress)
 
 
 def _int_or_zero(value) -> int:
@@ -2110,3 +2506,104 @@ def _song_option(song: dict) -> str:
     label = f"{song.get('defaultName') or ''} by {song.get('artistString') or ''}".strip()
     date = str(song.get("publishDate") or "")[:10]
     return f"{label}（{date}）" if date else label
+
+
+# ============================================================ 命令行：预读 / 查看曲库分片
+
+def _artist_query_names(name: str) -> List[str]:
+    """歌姬名 → 去 VocaDB 找艺术家时的候选名（日文名在前，与 `vocalist_template` 同一口径）。"""
+    from utils.name_converter import vocaloid_names
+    wanted = str(name or "").strip()
+    if not wanted:
+        return []
+    names = sorted((japanese for japanese, chinese in vocaloid_names.items()
+                    if chinese == wanted), key=len)
+    if wanted not in names:
+        names.append(wanted)
+    return names
+
+
+def _resolve_artist_argument(value: str) -> Optional[dict]:
+    """命令行参数 → artist（纯数字当 id，其余按歌姬名查）。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return {"id": int(text), "name": text, "aliases": [], "type": ""}
+    artists = find_artists(_artist_query_names(text))
+    return artists[0] if artists else None
+
+
+def _catalog_limit_for_cli() -> int:
+    """不 `--full` 时读多少首（跟生成流程用同一个配置）。"""
+    try:
+        value = get_config().vocalist_vocadb_catalog
+    except Exception:                             # noqa: BLE001 - 配置读不到就用默认
+        value = 6000
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 6000
+
+
+def _local_progress(artist_id) -> Tuple[int, int]:
+    """本地分片已读多少首 / 曲库共多少首。"""
+    manifest = _read_json_file(_manifest_path(artist_id)) or {}
+    total = int(manifest.get("total") or 0)
+    chunks = manifest.get("chunks") or {}
+    done = sum(int(value) for value in chunks.values() if str(value).isdigit())
+    return done, total
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """预读 / 查看歌姬曲库的本地分片。
+
+        python -m utils.vocadb --prefetch 镜音铃 --full     # 把整份 3.3 万首读完（可断点续读）
+        python -m utils.vocadb --prefetch 音街鳗            # 只读最早 vocalist_vocadb_catalog 首
+        python -m utils.vocadb --status 镜音铃              # 只看本地已读进度，不联网
+    """
+    import argparse
+    import shutil
+
+    parser = argparse.ArgumentParser(prog="python -m utils.vocadb",
+                                     description="预读歌姬曲库（分片落盘、断了能接着读）")
+    parser.add_argument("artist", nargs="?", help="歌姬名（中文条目名 / 日文名）或 VocaDB artist id")
+    parser.add_argument("--prefetch", metavar="NAME_OR_ID",
+                        help="把这位歌姬的曲库读进本地分片缓存")
+    parser.add_argument("--full", action="store_true",
+                        help="读整份曲库（默认只读 vocalist_vocadb_catalog 首）")
+    parser.add_argument("--status", action="store_true", help="只显示本地已读进度，不联网")
+    parser.add_argument("--refresh", action="store_true", help="先清掉这位歌姬的本地分片，重新读")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    target = args.prefetch or args.artist
+    if not target:
+        parser.print_help()
+        return 1
+    artist = _resolve_artist_argument(target)
+    if not artist:
+        print(f"VocaDB 上找不到「{target}」：可以试试日文名，或直接给 artist id")
+        return 2
+    folder = _artist_dir(artist["id"])
+    if args.refresh and folder is not None and folder.is_dir():
+        shutil.rmtree(folder, ignore_errors=True)
+        print("已清掉这位歌姬的本地分片，重新读")
+    done, total = _local_progress(artist["id"])
+    print(f"{artist['name']}（artist {artist['id']}）：曲库 {total or '未知'} 首，"
+          f"本地已读 {done} 首")
+    if args.status:
+        return 0
+    limit = 0 if args.full else _catalog_limit_for_cli()
+    print(f"开始读 {artist['name']}：" + ("整份曲库" if args.full
+                                         else f"最早的 {limit} 首（`--full` 读整份）"))
+    songs = artist_catalog(artist["id"], limit=limit, full=args.full,
+                           progress=lambda text: print(text, flush=True))
+    done, total = _local_progress(artist["id"])
+    print(f"完成：曲库 {total} 首，本地已读 {done} 首，本次可用 {len(songs)} 首")
+    if total and done < total:
+        print("还有没读的分片：明天再跑同一条命令就会接着读（已读的不会重复请求）。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

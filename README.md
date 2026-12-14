@@ -64,7 +64,12 @@ Automatically generates Wikitext for Japanese VOCALOID songs, tailored specifica
 | `wiki.disambiguate`（默认开） | 处理同名条目（见下） |
 | `wiki.create_redirect` | 额外创建「日文原名 → 中文条目」的重定向 |
 | `wiki.edits_per_minute`（默认 3） | 提交编辑的频率上限（平均每 `60 / N` 秒一次，`0` = 不限制） |
-| `vocalist_vocadb_catalog`（默认 6000） | 歌姬模板：拿殿堂 / 传说页上的 PV 编号去 VocaDB 核对该歌姬曲库时**最多翻多少首**（`0` = 关掉这一步），见「生成歌姬模板」 |
+| `vocalist_vocadb_full`（默认开） | 歌姬模板：生成时把该歌姬的 VocaDB 曲库**整份读完**（不再只读最早的 6000 首），断了下次接着读（分片缓存在 `output/vocadb/`），见「生成歌姬模板」 |
+| `vocalist_vocadb_catalog`（默认 6000） | 关掉 `vocalist_vocadb_full` 时最多翻多少首（`0` = 关掉 VocaDB 这条路），见「生成歌姬模板」 |
+| `vocalist_vocadb_artists`（默认 8） | 一位歌姬在 VocaDB 上最多合并几个「声库实体」（音街鳗 6 个、东北切蒲英 10 个）|
+| `vocalist_hall_extra_engines`（默认 2） | 除主引擎外，再按既有条目荣誉题头里出现最多的几个引擎去抓殿堂页（音街鳗的荣誉多在 VOCALOID、东北切蒲英的全在 NEUTRINO）|
+| `vocalist_thumbinfo_probe`（默认开） | VocaDB 也查不到的红链，按 nicovideo 稿件的标题 / 说明核对歌姬（东北切蒲英的 NEUTRINO 翻唱稿靠这个）|
+| `vocadb_daily_budget`（默认 1200） | 每天最多向 VocaDB 发多少次请求，到量就停（`0` = 不限制）|
 | `bilibili_purify`（默认开） | 搜 B 站时把标题里没有搜索词任何片段的结果丢掉（见「B站搜索净化」） |
 | `bilibili_blacklist` / `bilibili_blacklist_up` | 搜 B 站时自己追加的屏蔽词 / 屏蔽的 UP 主（顿号分隔） |
 
@@ -324,8 +329,12 @@ P主模板是查 `Template:` 命名空间里现成的模板名：站上写的是
 每格曲目的写法跟站上的年份模板一致（实测 `Template:Flower/2022`、`Template:IA/2021/2023`、`Template:可不/2024`、`Template:重音Teto/2024`、`Template:IA/2022`）：**一行一首** `条目{{W}}<!--` + `<缩进>-->下一条`，且**整格只包一层 `{{lj|…}}`** —— `|list1 = {{lj|[[催眠者|メズマライザー]]{{W}}<!--` … `-->[[医学|イガク]]}}`。以前是逐项套 `{{lj|[[…]]}}`（旧 `Template:歌爱雪/2022` 那种写法），站上会手工收拾掉（用户 2026-10-28 对照 `Template:IA/2022` 的 276359 → 276367 那笔）。翻唱记号 `*`、`<sup>引擎</sup>` 仍在链接外面、`{{lj}}` 里面。
 
 3. 素材自动抓（歌姬所属引擎的殿堂页 + 分类 `Category:<歌姬>歌曲`）；拿不准的曲子会记进「待复核」，在「曲目」页点「**人工复核待定项**」一条一条过（栏 / 站点 / 年份都能改）。
+   - **抓哪些引擎的殿堂页**：主引擎 + 既有条目荣誉题头里**实际出现**的引擎（`vocalist_hall_extra_engines`，默认再抓 2 个）。实测音街鳗主引擎是 VOICEROID、荣誉却多在 VOCALOID；东北切蒲英主引擎是 CeVIO、荣誉全在 NEUTRINO —— 只看主引擎会一张殿堂页都读不到。
    - 殿堂 / 传说页上的**红链**曲子（条目还没建，所以分类里也没有）：先看**拆分前的主模板**里是否列过（历史版本也算），列过的原样搬回来；剩下的（比如 `炎上的christmas` 这种哪份模板里都没有的）再拿殿堂页给的 PV 编号（`|nnd_id` / `|yt_id` / `|bb_id`）去 **VocaDB** 核对该歌姬的曲库，确认是她唱的才补进来。
-   - 这一步要联网翻该歌姬在 VocaDB 上的曲库（限速 1 秒 1 次请求、100 首一页，结果缓存 7 天），翻多少首由 `config.yaml` 的 `vocalist_vocadb_catalog` 决定（默认 6000，`0` = 关掉）；曲库比它大的歌姬只翻最早的这么多首（红链集中在早年）。补进来的曲子**一律进「待复核」**，可以逐条删。
+     - 歌姬名会做等价归一：西里尔同形字（VocaDB 上 ONE 写作 `OИE`）、声库括注（`Fukase (Unknown)`）、中文 / 日文条目名（`GUMI`→Megpoid、`神威がくぽ`→Gackpoid、`音街ウナ`→音街鳗）都算同一个人。
+     - VocaDB 把一位歌姬按声库拆成好几个实体（音街鳗 6 个、东北切蒲英 10 个），每个实体的曲库都并进来（`vocalist_vocadb_artists`）。
+     - 殿堂页没写「歌手」、VocaDB 曲库里也查不到时（东北切蒲英的 NEUTRINO 翻唱稿全是这种），按 nicovideo 稿件的**标题 / 说明**核对（`vocalist_thumbinfo_probe`；稿件信息按编号缓存 30 天）。
+   - 曲库要联网读（限速 1 秒 1 次请求、100 首一页）。默认**整份读完**（`vocalist_vocadb_full`），每读到 100 首就落盘到 `output/vocadb/artist-<id>/`（30 天有效），断网 / 超时 / 关掉程序都不会白读；当天请求数到 `vocadb_daily_budget`（默认 1200）就先停，第二天生成时会接着读，也可以手动预读：`python -m utils.vocadb --prefetch 镜音铃`（`--status` 看本地进度，加 `--full` 读整份）。补进来的曲子**一律进「待复核」**，可以逐条删。
 4. 「曲目」页核对：栏 / 站点双击可改（站点写成 `niconico、YouTube`），「删除选中」去掉不该收的曲子，「恢复原样」撤销改动；下面写着会生成哪几个页面与主模板预览（「不拆」时预览那一行还有「**「其他」栏按年份分层**」勾选框）。
 5. 「样式」页调三组颜色（与 P主模板共用同一页）；参考图默认是歌姬立绘，点「AI 配色」照它配。改写既有模板时会继承它的样式与「相关人物」那一栏，新建模板从空配色开始。
 6. 「提交」页（多页面时顶部有页面选择器，顺序 = 提交顺序）：点「提交到 Vocawiki」（或 Ctrl+Enter）只交当前页，「**全部提交**」按顺序交完还没交过 / 交后又改过的页。
