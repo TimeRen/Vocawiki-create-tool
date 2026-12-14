@@ -2308,6 +2308,38 @@ def _thumbinfo_budget(pending: Dict[str, List[HallEntry]], limit: int = 0) -> Tu
     return picked, len(pending) - len(picked)
 
 
+def _has_cjk(text: str) -> bool:
+    """有没有汉字 / 假名（用来区分「中文名」「拉丁名」两类匹配方式）。"""
+    return any("\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" for ch in str(text or ""))
+
+
+def _thumbinfo_mentions(haystack: str, candidates: Sequence[str]) -> bool:
+    """稿件标题/说明里是否写了这位歌姬。
+
+    汉字/假名名按子串；拉丁名按**词边界**（`stone` 里的 `one` 不算 `ONE`）；
+    三个字母以内的拉丁名（`ONE`、`IA`）再要求大小写完全一致 —— 否则
+    `Only One` 这种普通英文也会把歌算到 `ONE` 头上。
+    """
+    text = str(haystack or "")
+    folded = text.casefold()
+    for candidate in candidates:
+        needle = str(candidate or "").strip()
+        if not needle:
+            continue
+        if _has_cjk(needle):
+            if needle.casefold() in folded:
+                return True
+            continue
+        if len(needle) <= 3:
+            if re.search(r"(?<![0-9A-Za-z])" + re.escape(needle) + r"(?![0-9A-Za-z])", text):
+                return True
+            continue
+        pattern = r"(?<![0-9a-z])" + re.escape(needle.casefold()) + r"(?![0-9a-z])"
+        if re.search(pattern, folded):
+            return True
+    return False
+
+
 def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[HallEntry]],
                                    skip_titles: Sequence[str], name: str,
                                    artists: Sequence[dict] = (), progress=None) -> int:
@@ -2375,8 +2407,8 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
             info = _thumbinfo(video_id)
             if not info:
                 continue
-            haystack = f"{info.get('title') or ''}\n{info.get('description') or ''}".casefold()
-            if any(candidate.casefold() in haystack for candidate in candidates):
+            haystack = f"{info.get('title') or ''}\n{info.get('description') or ''}"
+            if _thumbinfo_mentions(haystack, candidates):
                 matched.append((title, [entry], info))
                 break
     if not matched:

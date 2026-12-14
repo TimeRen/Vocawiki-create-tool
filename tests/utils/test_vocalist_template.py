@@ -2903,6 +2903,16 @@ class ThumbinfoFallbackTest(unittest.TestCase):
                 work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
         thumbinfo.assert_not_called()
 
+    def test_latin_names_are_matched_on_word_boundaries(self):
+        """`ONE` 不能靠子串匹配 —— `stone` / `Only One` 都会误命中。"""
+        self.assertTrue(vt._thumbinfo_mentions("【ONE】夜に駆ける", ["ONE"]))
+        self.assertFalse(vt._thumbinfo_mentions("stone in the river", ["ONE"]))
+        self.assertFalse(vt._thumbinfo_mentions("Only One", ["ONE"]))     # 短名要求大小写一致
+        self.assertTrue(vt._thumbinfo_mentions("歌名 by GUMI", ["GUMI"]))   # 4 字母以上不分大小写
+        self.assertFalse(vt._thumbinfo_mentions("gumixyz", ["GUMI"]))
+        self.assertTrue(vt._thumbinfo_mentions("【AIきりたん】深紅", ["东北切蒲英", "きりたん"]))
+        self.assertFalse(vt._thumbinfo_mentions("初音ミク", ["きりたん"]))
+
     def test_cache_serialises_datetimes(self):
         """`chart_nico.thumbinfo()` 的投稿日期是 `datetime`，缓存不能因此写崩。"""
         from datetime import datetime
