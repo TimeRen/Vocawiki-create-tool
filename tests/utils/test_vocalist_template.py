@@ -2964,3 +2964,55 @@ class ThumbinfoFallbackTest(unittest.TestCase):
             self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
                 work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
         thumbinfo.assert_not_called()
+
+    def test_cache_write_survives_any_value(self):
+        """稿件信息里混进什么怪值都不能把缓存写崩（这次崩的是 `datetime`）。"""
+        import json
+        from datetime import datetime
+
+        class Opaque:
+            def __str__(self):
+                return "opaque"
+
+        info = {"id": "sm36410688", "title": "【AIきりたん】深紅",
+                "date_jst": datetime(2008, 12, 1, 0, 0, 0),
+                "tags": [b"bytes", {"nested": datetime(2009, 1, 2)}],
+                "extra": (1, 2, Opaque()), "count": None}
+        with mock.patch.object(vt, "get_output_path", return_value=str(self.tmp)):
+            vt._write_thumbinfo_cache("sm36410688", info)      # 不抛异常
+            cached = vt._read_thumbinfo_cache("sm36410688")
+            path = vt._thumbinfo_cache_path("sm36410688")
+            raw = json.loads(path.read_text(encoding="utf-8"))  # 文件本身是合法 JSON
+        self.assertEqual("2008-12-01 00:00:00", cached["date_jst"])
+        self.assertEqual("2009-01-02 00:00:00", cached["tags"][1]["nested"])
+        self.assertEqual("opaque", cached["extra"][2])
+        self.assertEqual([1, 2], cached["extra"][:2])
+        self.assertIsNone(cached["count"])
+        self.assertIn("深紅", raw["info"]["title"])
+
+    def test_thumbinfo_returns_serialisable_info(self):
+        """`chart_nico.thumbinfo()` 现取的 `datetime` 要归一后再交给缓存与调用方。"""
+        from datetime import datetime
+        from utils import chart_nico
+
+        raw = {"id": "sm36410688", "title": "【AIきりたん】深紅",
+               "date_utc8": datetime(2008, 12, 1)}
+        with mock.patch.object(vt, "get_output_path", return_value=str(self.tmp)), \
+                mock.patch.object(chart_nico, "thumbinfo", return_value=raw):
+            info = vt._thumbinfo("sm36410688")
+            cached = vt._read_thumbinfo_cache("sm36410688")
+        self.assertEqual("2008-12-01 00:00:00", info["date_utc8"])
+        self.assertEqual(info, cached)
+
+    def test_read_cache_ignores_broken_files(self):
+        """缓存文件坏了只影响这一次核对，不能抛给上层。"""
+        with mock.patch.object(vt, "get_output_path", return_value=str(self.tmp)):
+            path = vt._thumbinfo_cache_path("sm1")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            for broken in ("not json at all", "[1, 2, 3]", '{"at": 0, "info": "x"}'):
+                path.write_text(broken, encoding="utf-8")
+                self.assertIsNone(vt._read_thumbinfo_cache("sm1"))
+            path.write_text('{"at": 0}', encoding="utf-8")         # 缺 info
+            self.assertIsNone(vt._read_thumbinfo_cache("sm1"))
+            path.write_text('{"at": 0, "info": {"id": "sm1"}}', encoding="utf-8")
+            self.assertIsNone(vt._read_thumbinfo_cache("sm1"))     # 过期（at=0）

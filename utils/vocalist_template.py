@@ -2055,7 +2055,7 @@ def _write_thumbinfo_cache(video_id: str, info: Optional[dict]) -> None:
         temporary = path.with_suffix(".tmp")
         temporary.write_text(
             json.dumps({"at": time.time(), "info": _thumbinfo_for_cache(info)},
-                       ensure_ascii=False),
+                       ensure_ascii=False, default=str),
             encoding="utf-8")
         temporary.replace(path)
     except (OSError, TypeError, ValueError) as e:      # 缓存写不进去绝不能拖垮生成
