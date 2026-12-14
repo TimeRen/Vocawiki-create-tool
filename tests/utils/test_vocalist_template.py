@@ -607,7 +607,6 @@ class MultiVersionHonorTest(unittest.TestCase):
 |投稿 = {{VOCALOID Songbox/card|nnd|sm9173955|2009年12月23日}}
 }}
 }}
-[[Category:翻唱歌曲]]
 """
 
     def test_song_versions_are_split_apart(self):
@@ -654,6 +653,63 @@ class CoverAndRedLinkTest(unittest.TestCase):
                 "{{Temple Song\n|nnd_id = sm1\n|曲目 = [[夜晚的梦]]\n}}\n")
         entries = vt.parse_hall_page("VOCALOID殿堂曲/2014年投稿", page)
         self.assertEqual([True, False], [entry.cover for entry in entries])
+
+    def test_entry_cover_category_marks_a_cover(self):
+        """条目分类写着 `[[Category:翻唱歌曲]]`、殿堂页没给 `(翻)` 时也算翻唱。
+
+        实测 `VOCALOIDでニコニコ動画流星群`（2008 传说）殿堂页曲目没有 `(翻)`，
+        条目分类是翻唱歌曲，站上 `Template:KAITO/2008` 也给它标 `*`
+        （用户 2026-12-15 对照《MEIKO歌曲总表.xlsx》的「翻唱」列）。
+        """
+        page = ("{{VOCALOID Songbox\n|演唱 = [[MEIKO]]、[[KAITO]]\n"
+                "|nnd_id = sm3968759\n|投稿时间 = 2008-08-31\n}}\n"
+                "[[Category:翻唱歌曲]]\n")
+        fact = vt.song_fact("VOCALOID的niconico动画流星群", page, vocalist="MEIKO")
+        self.assertTrue(fact.cover)
+        work = _work()
+        entries = [vt.HallEntry("VOCALOID的niconico动画流星群", "VOCALOID的niconico动画流星群",
+                                vt.RANK_LEGEND, "niconico", "2008")]
+        vt.classify(work, entries, {"VOCALOID的niconico动画流星群": fact},
+                    ["VOCALOID的niconico动画流星群"])
+        self.assertTrue(work.songs[0].cover)
+
+    def test_song_without_the_cover_category_is_not_a_cover(self):
+        page = ("{{VOCALOID Songbox\n|演唱 = [[MEIKO]]\n"
+                "|nnd_id = sm3968759\n|投稿时间 = 2008-08-31\n}}\n"
+                "[[分类:MEIKO歌曲]]\n")
+        fact = vt.song_fact("原创曲", page, vocalist="MEIKO")
+        self.assertFalse(fact.cover)
+
+    def test_deleted_card_in_another_singers_tab_does_not_count(self):
+        """删稿卡片只看这位歌姬自己的 Songbox。
+
+        实测 `番凩`：tab1 是 MEIKO×KAITO 的本曲（活），tab2 是猫村伊吕波的《独凩》
+        带 `class=deleted` 卡片 —— 全页扫会把 MEIKO 的本曲也标成删稿。
+        """
+        page = ("{{tabs\n|bt1 = 番凩\n|tab1 = {{VOCALOID Songbox\n|演唱 = [[MEIKO]]、[[KAITO]]\n"
+                "|歌曲名称 = {{ruby|番凩|つがゐこがらし|Ja}}\n"
+                "|投稿 = {{VOCALOID Songbox/card|nnd|sm4794708|2008-10-01}}\n}}\n"
+                "|bt2 = 独凩\n|tab2 = {{VOCALOID Songbox\n|演唱 = [[猫村伊吕波|猫村いろは]]\n"
+                "|歌曲名称 = {{ruby|番凩|独凩|Ja}}\n"
+                "|投稿 = {{VOCALOID Songbox/card|nnd|sm12916064|2010-12-02|class=deleted}}\n}}\n"
+                "}}\n[[Category:MEIKO歌曲]]\n")
+        fact = vt.song_fact("番凩", page, vocalist="MEIKO")
+        self.assertFalse(fact.deleted)
+        self.assertEqual((), fact.deleted_pvs)
+        work = _work()
+        entries = [vt.HallEntry("番凩", "番凩", vt.RANK_LEGEND, "niconico", "2008",
+                                pvs=(("niconico", "sm4794708"),))]
+        vt.classify(work, entries, {"番凩": fact}, ["番凩"])
+        self.assertFalse(work.songs[0].deleted)
+
+    def test_deleted_card_in_her_own_songbox_counts(self):
+        page = ("{{VOCALOID Songbox\n|演唱 = [[MEIKO]]\n|歌曲名称 = {{lj|忘却心中}}\n"
+                "|投稿 = {{VOCALOID Songbox/card|nnd|sm1304245|2007-10-18|class=deleted}}\n"
+                "{{VOCALOID Songbox/card|nnd|sm1587618|2007-11-22}}\n}}\n"
+                "[[Category:MEIKO歌曲]]\n")
+        fact = vt.song_fact("遗忘殉情", page, vocalist="MEIKO")
+        self.assertTrue(fact.deleted)
+        self.assertEqual(("sm1304245",), fact.deleted_pvs)
 
     def test_fake_link_entry_keeps_the_japanese_name(self):
         """殿堂页写 `{{假链|Paraona Boy|…}} (翻)` 时：条目名是 `Paraona Boy`、

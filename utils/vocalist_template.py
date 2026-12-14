@@ -220,6 +220,7 @@ REMIX_ENTRY_RE = re.compile(r"^.+?[／/]\s*(?P<who>[^／/」\s]+)\s*(?i:remix)\s
 # 站上把它们当**另一首独立的歌**，不适用「歌唱栏认不出歌姬就不收」那条
 REMIX_WORD_RE = re.compile(r"(?i:remix)|リミックス")
 SONGBOX_CARD_RE = re.compile(r"\{\{\s*[^|{}\n]*Songbox/card\s*\|([^}]*)\}\}", re.IGNORECASE)
+ENTRY_COVER_RE = re.compile(r"\[\[\s*(?:Category|分类)\s*[:：]\s*翻唱歌曲")
 # 信息框里的「收录专辑」：写了它、又一个投稿 ID 都没有 → 专辑曲（见 `song_fact()`）
 SONGBOX_ALBUM_RE = re.compile(r"\|\s*(?:收录专辑|专辑|Album)\s*=\s*\S", re.IGNORECASE)
 SINGER_PARAM_RE = re.compile(r"\|\s*演唱\s*=\s*([^\n]*)")
@@ -444,6 +445,8 @@ class SongFact:
     deleted_pvs: Tuple[str, ...] = ()
     # 这条目有删稿 / 非公开版本 → 模板里整条用 `<del>…</del>` 包起来
     deleted: bool = False
+    # 条目的分类里写着 `[[Category:翻唱歌曲]]`（年度殿堂页没给 `(翻)` 时的翻唱依据）
+    cover: bool = False
 
     @property
     def years(self) -> Tuple[str, ...]:
@@ -1547,8 +1550,9 @@ def song_fact(title: str, text: Optional[str], ja_hint: str = "",
     fact.album_singers = _album_only_singers(text)   # 只挂在精选碟 / 专辑上的那些
     fact.versions = tuple(song_versions(text))
     fact.multi_version = len(fact.versions) > 1
-    fact.deleted_pvs = _deleted_videos(text)
-    fact.deleted = bool(fact.deleted_pvs) or _has_deleted_card(text)
+    fact.deleted_pvs = _deleted_videos(text, vocalist)
+    fact.deleted = bool(fact.deleted_pvs) or _has_deleted_card(text, vocalist)
+    fact.cover = _entry_cover(text)
     # 条目的「== 二次创作 ==」段落里点到这位歌姬了吗（信息框认不出她时靠这条定收不收）
     fact.secondary = secondary_has_singer(text, vocalist)
     # 专辑曲：信息框写了「收录专辑」但**一个投稿 ID 都没有**（实测 `八十八键的宇宙`、
@@ -1570,22 +1574,42 @@ def _card_site(params: str) -> str:
     return ""
 
 
-def _has_deleted_card(text: str) -> bool:
-    """条目里有没有 `class=deleted` 的 Songbox 卡片（被删除 / 非公开的版本）。"""
-    for params in SONGBOX_CARD_RE.findall(str(text or "")):
+def _deleted_card_scope(text: str, vocalist: str = "") -> str:
+    """删稿卡片只看**这位歌姬自己的那个 Songbox**。
+
+    实测 `番凩`：tab1 是本曲（MEIKO×KAITO，活），tab2 是猫村伊吕波的《独凩》
+    （`sm12916064 … class=deleted`）—— 全页扫会把 MEIKO 的本曲也标成删稿
+    （用户 2026-12-15 对照总表发现的假阳性）。
+    """
+    bare = str(vocalist or "").strip()
+    if not bare:
+        return str(text or "")
+    body = _pick_songbox(str(text or ""), bare)
+    return body or str(text or "")
+
+
+def _entry_cover(text: str) -> bool:
+    """条目的分类里有没有「翻唱歌曲」（站上翻唱曲的另一个依据）。"""
+    return bool(ENTRY_COVER_RE.search(str(text or "")))
+
+
+def _has_deleted_card(text: str, vocalist: str = "") -> bool:
+    """这位歌姬自己的 Songbox 里有没有 `class=deleted` 的卡片（被删除 / 非公开的版本）。"""
+    for params in SONGBOX_CARD_RE.findall(_deleted_card_scope(text, vocalist)):
         if "class=deleted" in params.lower().replace(" ", ""):
             return True
     return False
 
 
-def _deleted_videos(text: str) -> Tuple[str, ...]:
-    """条目里 `class=deleted` 卡片上的稿件编号（删稿 / 非公开的 PV）。"""
+def _deleted_videos(text: str, vocalist: str = "") -> Tuple[str, ...]:
+    """这位歌姬自己的 Songbox 里 `class=deleted` 卡片上的稿件编号（删稿 / 非公开的 PV）。"""
     found: List[str] = []
-    for params in SONGBOX_CARD_RE.findall(str(text or "")):
+    for params in SONGBOX_CARD_RE.findall(_deleted_card_scope(text, vocalist)):
         if "class=deleted" not in params.lower().replace(" ", ""):
             continue
         for part in [piece.strip() for piece in params.split("|")]:
-            if part.lower().startswith("class=") or part.isdigit():
+            if (part.lower().startswith("class=") or part.isdigit()
+                    or re.fullmatch(r"\d{4}[-/.]\d{1,2}([-/.]\d{1,2})?", part)):
                 continue
             if re.fullmatch(r"[A-Za-z0-9_-]{6,}", part) and part not in found:
                 found.append(part)
@@ -1823,6 +1847,10 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
             own_version = False
         song.own_version = own_version
         song.deleted = bool(fact and fact.deleted)
+        # 条目分类里写着「翻唱歌曲」→ 也是翻唱（年度殿堂页没写 `(翻)` 时靠这条；实测
+        # `VOCALOIDでニコニコ動画流星群`、`ショタ誘拐`、`ワンルーム・ディスコ` 等，
+        # 用户 2026-12-15 对照《MEIKO歌曲总表.xlsx》的「翻唱」列）
+        song.cover = bool(fact and fact.cover)
         # 这位歌姬殿堂页上的色标（单色且非灰，从自己的曲子里反推）—— 红链判定归属用。
         # ⚠️ 不能「见到就收」：分类里有些歌是「别人的色标、她主唱 / 和声」（实测
         # `初音ミクが来ないのでスネています` 色标 `#39C5BB` 是初音未来的），全收会把别人的
@@ -1849,7 +1877,7 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
                 extra.own_version = True
                 extra.deleted = any(entry.deleted for entry in version_entries)
                 _fill_from_hall(extra, version_entries)
-                extra.cover = any(entry.cover for entry in version_entries)
+                extra.cover = any(entry.cover for entry in version_entries) or bool(fact.cover)
                 extra.date = (_song_hall_date(version_entries)
                               or version.date or fact.date)
                 if version.year:
