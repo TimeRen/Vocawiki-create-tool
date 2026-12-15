@@ -2323,27 +2323,58 @@ class BuildTemplateTest(unittest.TestCase):
     def test_other_row_uses_the_site_label_and_flat_list_when_only_one_kind(self):
         """「其他」栏按站上写法：栏名带 `{{注||收录Vocawiki已有条目。}}`。
 
-        只有一种子栏（这里只有「部分未殿堂曲」）时**直接平铺曲目**，不套一层只有一行的小格 ——
-        实测站上 NurseRobot TypeT / 琴叶茜 / 琴叶葵 / 双叶凑音 / SeeU 都是这样；
-        两种子栏都有时才套「部分未殿堂曲 / 部分YouTube投稿」（`Template:歌爱雪`）。
+        不管 niconico / bilibili / YouTube，其他栏**一律平铺曲目**，不套任何子栏 ——
+        管理员 Zhoumou 2026-12-15 反馈「部分YouTube投稿作用性不大」、站上其它模板
+        都已改掉「部分未殿堂曲 / 部分YouTube投稿」两个子栏（`Template:歌爱雪` 旧写法），
+        现在平铺成与 重音Teto/2024、巡音流歌/2009、MEIKO/2026 一致的列表。
         """
         self.work.split = False
         text = vt.build_main_template(self.work)
         self.assertIn("|group4 = 其他{{注||收录Vocawiki已有条目。}}", text)
         self.assertIn("|list4 = {{lj|<!--04-01-->[[旧曲]]}}", text)             # 那一行只有其他栏里这一首
-        self.assertNotIn("{{mousetext|部分未殿堂曲", text)    # 单一子栏 → 不套小格
+        self.assertNotIn("{{mousetext|部分未殿堂曲", text)    # 不再套子栏
         self.assertNotIn("|list1 = [[旧曲]]", text)
 
-    def test_both_other_kinds_get_their_own_subgroup(self):
+    def test_other_kinds_share_one_flat_list_with_youtube_marked(self):
+        """niconico+bilibili 的与只发 YouTube 的已有条目合成**一个平铺列表**，
+        只发 YouTube 的在日期注释里标 `YouTube`（照 重音Teto/2024、星界、里命）。"""
         self.work.split = False
         self.work.songs.append(vt.VocalistSong(
             title="只发YT", ja="ユーチューブ", year="2019", date="2019-01-01",
             places=[("其他", "YouTube")], kind=vt.OTHER_YOUTUBE))
         text = vt.build_main_template(self.work)
         self.assertIn("|group4 = 其他{{注||收录Vocawiki已有条目。}}", text)
-        self.assertIn("|group1 = {{mousetext|部分未殿堂曲|指niconico及bilibili投稿}}", text)
-        self.assertIn("|group2 = 部分YouTube投稿", text)
-        self.assertIn("{{lj|<!--01-01-->[[只发YT|ユーチューブ]]}}", text)
+        self.assertIn("|list4 = {{lj|", text)
+        self.assertNotIn("{{mousetext|部分未殿堂曲", text)
+        self.assertNotIn("部分YouTube投稿", text)
+        body = text[text.index("|group4 = 其他"):]
+        self.assertNotIn("Navbox subgroup", body)               # 其他栏里不再嵌子栏
+        self.assertIn("<!--04-01-->[[旧曲]]", body)
+        self.assertIn("YouTube 01-01-->[[只发YT|ユーチューブ]]", body)
+        self.assertLess(body.index("[[旧曲]]"), body.index("[[只发YT|ユーチューブ]]"))  # 按日期混排
+
+    def test_youtube_only_other_entries_are_marked_in_the_date_comment(self):
+        """只发 YouTube 的「其他」条目：日期注释前标 `YouTube`；多站/纯 niconico 不标；
+        没日期只写 `YouTube`；按年份分层时年份下也标。"""
+        self.work.split = False
+        self.work.songs.append(vt.VocalistSong(
+            title="只发YT", ja="ユーチューブ", year="2019", date="2019-01-01",
+            places=[("其他", "YouTube")], kind=vt.OTHER_YOUTUBE))
+        self.work.songs.append(vt.VocalistSong(
+            title="双站", ja="双站", year="2020", date="2020-02-02",
+            places=[("其他", "niconico"), ("其他", "YouTube")], kind=vt.OTHER_UNHALL))
+        self.work.songs.append(vt.VocalistSong(
+            title="无日期", ja="无日期", year="2021", date="",
+            places=[("其他", "YouTube")], kind=vt.OTHER_YOUTUBE))
+        text = vt.build_main_template(self.work)
+        self.assertIn("YouTube 01-01-->[[只发YT|ユーチューブ]]", text)  # 续行：注释里标 YouTube
+        self.assertIn("02-02-->[[双站]]", text)                # 有 niconico → 不标 YouTube
+        self.assertIn("<!--YouTube-->[[无日期]]", text)         # 没日期、排在最前 → 只写 YouTube
+        self.work.other_years = True
+        text = vt.build_main_template(self.work)
+        body = text[text.index("|group4 = 其他"):]
+        self.assertIn("|group2 = 2019年", body)
+        self.assertIn("|list2 = {{lj|<!--YouTube 01-01-->[[只发YT|ユーチューブ]]}}", body)
 
     def test_other_row_can_group_by_year(self):
         """用户 2026-09-30：其他栏也可以**按年份分层**（站上 里命 / 狐子 / 鸣花姬·尊）。"""

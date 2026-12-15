@@ -14,7 +14,7 @@
     |list2 = …歌曲…
        |group1 = 传说曲 → |group1 = niconico → |group1 = 2011年 → 曲子…
        |group2 = 殿堂曲 → |group1 = niconico → |group1 = 2010年 → 曲子…
-       |group3 = 其他   → |group1 = {{mousetext|部分未殿堂曲|指niconico及bilibili投稿}}…
+       |group3 = 其他   → 平铺曲子（只发 YouTube 的在日期注释里标 YouTube）
     }}
 
 曲子多的时候会**按投稿年拆成子页**（`Template:重音Teto/2024`），主模板只留
@@ -37,9 +37,10 @@
   页面**标题**给出栏（殿堂曲/传说曲/神话曲）、站点（`/YouTube投稿`、`/bilibili投稿`，
   没有就是 niconico）与投稿年（`/2012年投稿`）；正文里
   `{{Temple Song|…|曲目 = [[条目名|日文名]]}}` / `{{Song Honor|…|条目 = [[条目名]]}}` 给条目名。
-* **其他**：歌姬的分类 `Category:<歌姬>歌曲` 里**没进上面那些栏**的曲子，
-  再按歌曲条目的投稿站点分「部分未殿堂曲」（有 niconico / bilibili 稿件）与
-  「部分YouTube投稿」（只有 YouTube 稿件）。
+* **其他**：歌姬的分类 `Category:<歌姬>歌曲` 里**没进上面那些栏**的曲子（按投稿日期
+  排成一个平铺列表；不再拆「部分未殿堂曲 / 部分YouTube投稿」两个子栏 —— 管理员
+  Zhoumou 2026-12-15 反馈「部分YouTube投稿作用性不大」，站上其它模板都已改掉；
+  只发 YouTube 的条目照收，在日期注释里标 `YouTube`）。
 * 同一首歌在不同站点可以处在不同档次（`强风大背头` 在 niconico 是传说曲、在 YouTube 破亿），
   所以每一栏的站点格按「**每个站点取它在那儿达到的最高档**」来定。
 * **翻唱曲目**在曲目后面写一个 `*`（用户 2026-10-01，引站上文档「翻唱曲目添加「*」号」）；
@@ -136,7 +137,9 @@ STATION_DATE_CODES: Tuple[Tuple[str, str], ...] = (
     ("nnd", STATION_NICO), ("nn", STATION_NICO), ("yt", STATION_YOUTUBE),
     ("bb", STATION_BILIBILI),
 )
-# 其他栏的两个子栏（`Template:歌爱雪` 的小字提示）
+# 「其他」栏旧版的两种归类（`Template:歌爱雪` 的小字提示）：**生成时已不再拆子栏**
+# （管理员 Zhoumou 2026-12-15 反馈「部分YouTube投稿作用性不大」，其它模板都已改），
+# 常量留给旧模板解析 / 界面 / 待复核清单用。
 OTHER_UNHALL = "部分未殿堂曲"
 OTHER_YOUTUBE = "部分YouTube投稿"
 OTHER_UNHALL_NOTE = "指niconico及bilibili投稿"
@@ -524,7 +527,7 @@ class VocalistSong:
     # YouTube 2013 → 站上 `/2012` 里只在 niconico 那一格、`/2013` 里只在 YouTube 那一格）。
     # 空 = 这个位置不知道是哪一年，归页时按 `year`（最早那年）算。
     place_years: Dict[Tuple[str, str], str] = field(default_factory=dict)
-    kind: str = ""                              # 其他栏的子栏（部分未殿堂曲 / 部分YouTube投稿）
+    kind: str = ""                              # 其他栏的归类（旧版子栏；生成时已不再分子栏）
     source: str = ""                            # 殿堂页 / 荣誉题头 / 分类
     note: str = ""                              # 界面上的说明（为什么在这个栏）
     page_exists: bool = True
@@ -575,7 +578,7 @@ class VocalistSong:
 
     @property
     def all_stations(self) -> Tuple[str, ...]:
-        """它在**任何**栏里出现的站点（其他栏分「部分未殿堂曲 / 部分YouTube投稿」看它）。"""
+        """它在**任何**栏里出现的站点（「其他」栏里只发 YouTube 的条目标 `YouTube` 看它）。"""
         found = {station for _rank, station in self.places}
         return tuple(station for station in STATIONS if station in found)
 
@@ -632,7 +635,7 @@ class VocalistSong:
 
     @property
     def other_kind(self) -> str:
-        """其他栏里的子栏（认不出的按「部分未殿堂曲」算）。"""
+        """其他栏的归类（认不出的按「部分未殿堂曲」算）——生成时已不分子栏，旧页解析 / 界面还用。"""
         return self.kind if self.kind in (OTHER_UNHALL, OTHER_YOUTUBE) else OTHER_UNHALL
 
     @property
@@ -3678,8 +3681,9 @@ def _fill_from_hall(song: VocalistSong, entries: Sequence[HallEntry],
 
 def _fill_other(song: VocalistSong, fact: Optional[SongFact],
                 entries: Sequence[HallEntry]) -> None:
-    """其他栏：站点看歌曲条目里的投稿 ID；只有 YouTube 的算「部分YouTube投稿」。
+    """其他栏：站点看歌曲条目里的投稿 ID；只有 YouTube 的归类为「部分YouTube投稿」。
 
+    `kind` 只留给旧页解析 / 界面 / 待复核清单；生成时已不按它拆子栏（见 `_other_value()`）。
     条目里写了荣誉题头的那种由 `_apply_honor_header()` 接手（会从「其他」里拿出来）。
     """
     stations = list(fact.stations) if fact else []
@@ -3752,7 +3756,7 @@ def _drop_youtube_hall(song: VocalistSong, fact: Optional[SongFact],
     `Template:Flower/2020` / `Template:歌爱雪`）；YouTube 从**传说曲**（100 万）起才列。
 
     别的站点还在时，歌照旧留在殿堂曲（niconico / bilibili）里；只剩 YouTube 这一个时
-    整个分栏就空了 → 退回「其他」（YouTube 独占的算「部分YouTube投稿」）。
+    整个分栏就空了 → 退回「其他」（YouTube 独占的照收，渲染时在日期注释里标 `YouTube`）。
     """
     kept = [place for place in song.places if place != (RANK_HALL, STATION_YOUTUBE)]
     if len(kept) == len(song.places):
@@ -4771,6 +4775,11 @@ def _songs_line(songs: Sequence[VocalistSong], list_indent: str = "") -> str:
     逐项套 `{{lj|[[…]]}}` 是旧写法（`Template:歌爱雪/2022` 那种），站上会手工收拾掉。
 
     翻唱曲目后面要跟一个 `*`（用户 2026-10-01）—— `*` 写在链接**外面**、注释分隔符之前。
+
+    只发 YouTube 的「其他」条目在日期注释里标 `YouTube`（`<!-- YouTube 02-22 23:00-->`，
+    照 `Template:重音Teto/2024` / `Template:星界` / `Template:里命` 的写法）——
+    「其他」栏不再拆「部分YouTube投稿」子栏（管理员 Zhoumou 2026-12-15 反馈），
+    信息改放在这儿（用户 2026-12-15 批准）。
     """
     chunks: List[str] = []
     items = [song for song in songs if song.bare_link]
@@ -4781,6 +4790,8 @@ def _songs_line(songs: Sequence[VocalistSong], list_indent: str = "") -> str:
         if song.deleted:
             link = f"<del>{link}</del>"      # 站上把已删除的稿件划掉（`Template:巡音流歌/2009`）
         date = _comment_date(song.date)
+        if song.rank == RANK_OTHER and song.all_stations == (STATION_YOUTUBE,):
+            date = f"YouTube {date}" if date else "YouTube"
         if index:
             # 站上写法：注释在上一行 `{{W}}<!--` 处打开，这一行「投稿时间 -->」接上
             chunks.append("\n" + _sep_indent(list_indent))
@@ -4851,24 +4862,6 @@ def _placements(songs: Sequence[VocalistSong], year: str = "", until: str = ""
     return result
 
 
-def _other_groups(songs: Sequence[VocalistSong]) -> List[Tuple[str, List[VocalistSong]]]:
-    """其他栏的两个子栏（部分未殿堂曲 / 部分YouTube投稿）。只看栏是「其他」的曲子。"""
-    candidates = _other_songs(songs)
-    result: List[Tuple[str, List[VocalistSong]]] = []
-    for kind in (OTHER_UNHALL, OTHER_YOUTUBE):
-        matched = _sorted_by_date([song for song in candidates if song.other_kind == kind])
-        if matched:
-            result.append((kind, matched))
-    return result
-
-
-def _other_label(kind: str) -> str:
-    """其他栏里两种子栏同时存在时的小栏名（照 `Template:歌爱雪`）。"""
-    if kind == OTHER_UNHALL:
-        return f"{{{{mousetext|{OTHER_UNHALL}|{OTHER_UNHALL_NOTE}}}}}"
-    return kind
-
-
 def _rank_label(rank: str) -> str:
     """栏名：其他栏按站上写法带上那个注（`其他{{注||收录Vocawiki已有条目。}}`）。"""
     return OTHER_LABEL if rank == RANK_OTHER else rank
@@ -4876,13 +4869,17 @@ def _rank_label(rank: str) -> str:
 
 def _other_value(songs: Sequence[VocalistSong], styles: Dict[str, str],
                  indent: str, by_year: bool = False) -> object:
-    """「其他」栏的值。三种写法（都是站上真实存在的）：
+    """「其他」栏的值。两种写法（都是站上真实存在的）：
 
     * `by_year=True` 且曲子跨**两个以上**年份 → 按年份分层
       （`其他 → 2022年 / 2023年 → 曲目`，站上 里命 / 狐子 / 鸣花姬·尊）；
-    * 否则只有**一种**子栏（多数歌姬只有 niconico+bilibili）→ **直接平铺曲目**
-      （站上 NurseRobot TypeT / 琴叶茜 / 琴叶葵 / 双叶凑音 / SeeU）；
-    * 两种子栏都有 → 套「部分未殿堂曲 / 部分YouTube投稿」（`Template:歌爱雪`）。
+    * 否则**直接平铺曲目**：所有已有条目按投稿日期排成一个 `{{lj|…}}` 列表
+      （站上 重音Teto/2024 / 巡音流歌/2009 / MEIKO/2026 都是这样）。
+
+    以前两种站点归类都有时还会套「部分未殿堂曲 / 部分YouTube投稿」两个子栏
+    （`Template:歌爱雪` 旧写法）；管理员 Zhoumou 2026-12-15 反馈「部分YouTube投稿
+    作用性不大」、站上其它模板都已改掉，现在不再生成 —— YouTube 独占的条目照收，
+    只在日期注释里标 `YouTube`（`_songs_line()`）。
     """
     if by_year:
         years = _by_year(_other_songs(songs))
@@ -4890,20 +4887,14 @@ def _other_value(songs: Sequence[VocalistSong], styles: Dict[str, str],
             inner = _next_indent(indent)          # 里面那层 `|listN = ` 的缩进
             return _subgroup([(_year_label(year), _songs_line(items, inner))
                               for year, items in years], styles, indent)
-    groups = _other_groups(songs)
-    if len(groups) <= 1:
-        items = groups[0][1] if groups else _sorted_by_date(_other_songs(songs))
-        return _songs_line(items, indent)          # 平铺时它自己就在 `|listN = ` 那一行上
-    return _subgroup([(_other_label(kind), _songs_line(items, _next_indent(indent)))
-                      for kind, items in groups], styles, indent)
+    return _songs_line(_sorted_by_date(_other_songs(songs)), indent)
 
 
 def _other_songs(songs: Sequence[VocalistSong]) -> List[VocalistSong]:
     """**栏是「其他」**的曲子。
 
-    ⚠️ 「其他」栏的两种写法（按年份分层 / 按 kind 分子栏）都得先过这一道：
-    `other_kind` 对认不出的 kind（殿堂 / 传说 / 神话曲的 `kind` 正是空的）会兜底成
-    「部分未殿堂曲」，`_by_year()` 又只看年份 —— 不筛就会把殿堂曲一起列进「其他」栏。
+    ⚠️ 「其他」栏按年份分层 / 平铺都得先过这一道：`_by_year()` 只看年份，
+    不筛就会把殿堂 / 传说 / 神话曲一起列进「其他」栏。
     """
     return [song for song in songs if song.rank == RANK_OTHER]
 
