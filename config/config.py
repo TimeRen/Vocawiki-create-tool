@@ -212,6 +212,11 @@ class Config(yaml.YAMLObject):
     # 引擎先查，东北切蒲英的 NEUTRINO 翻唱稿就不会被 UTAU 的红链挤掉）。查过的会缓存 30 天，
     # 调大这个数再跑一次就接着查。
     vocalist_thumbinfo_limit: int = 400
+    # 歌姬模板：bilibili / YouTube 殿堂、传说页写的是**中文译名**（`强风大背头`、`世界真细小`），
+    # 站上已有条目从正文 `{{标题替换}}` / `歌曲名称` 取日文原名，红链从 B 站视频标题/简介、
+    # YouTube 视频标题（noembed）取日文原名，显示名写日文（用户 2026-12-15）。
+    # 关掉（False）就按殿堂页原样显示中文名。
+    vocalist_foreign_names: bool = True
     # 每天最多向 VocaDB 发多少次请求（0 = 不限制）。超过之后连「分片续读曲库」也先停，
     # 第二天用 `python -m utils.vocadb --prefetch <歌姬>` 接着读（见 utils/vocadb.py）。
     vocadb_daily_budget: int = 1200

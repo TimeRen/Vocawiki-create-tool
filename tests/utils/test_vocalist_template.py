@@ -3355,3 +3355,186 @@ class RedLinkCleanupTest(unittest.TestCase):
         self.assertEqual("パラジクロロベンゼン×アンチクロロベンゼン", song.title)
         self.assertTrue(song.cover)
         self.assertIn("标成翻唱", song.note)
+
+
+class ForeignNameTest(unittest.TestCase):
+    """用户 2026-12-15：bilibili / YouTube 条目的日文原名（待复核清单里写成中文名）。"""
+
+    def _entry(self, title, ja="", station=None, video="BV1test", year="2023",
+               rank=vt.RANK_HALL, page="CeVIO殿堂曲/bilibili投稿"):
+        station = station or vt.STATION_BILIBILI
+        return vt.HallEntry(title, ja, rank, station, year, page=page,
+                            pvs=((station, video),))
+
+    def _song(self, title, ja="", page_exists=False, stations=(), note=""):
+        return vt.VocalistSong(title=title, ja=ja or title, year="2023",
+                               date="2023-03-15", page_exists=page_exists,
+                               places=tuple((vt.RANK_HALL, st) for st in stations),
+                               source="殿堂页（色标核对）", note=note,
+                               flag=note)
+
+    def test_bilibili_title_helpers(self):
+        """B 站标题/简介 → 日文原名（实测 2026-12-15 的 16 条）。"""
+        cases = [
+            (("一边听俊达萌唱「はいよろこんで」一边运动减肥！", ""), "はいよろこんで"),
+            (("AIきりたん 红军最强大 日语版 中日字幕【AIきりたんによる赤軍に勝る者なし日本語吹替版】ruse君", ""),
+             "赤軍に勝る者なし"),
+            (("【中国軍歌(日语中字)】強軍戦歌_强军战歌【東北きりたん切蒲英】", ""), "強軍戦歌"),
+            (("トンチンカンフルエンサー ／ 南ノ南 FEAT.くもう&東北きりたん", ""),
+             "トンチンカンフルエンサー"),
+            (("バイト巫女と純情アクアパッツァ / 南ノ南 feat.東北きりたんxフリモメン", ""),
+             "バイト巫女と純情アクアパッツァ"),
+            (("【AI KIRITAN】沙丁鱼", "BGM：ころんば4号 - イワシがつちからはえてくるんだ"),
+             "イワシがつちからはえてくるんだ"),
+            (("ぬぬぬ…＼強風オールバック", ""), "強風オールバック"),
+            (("一边听俊达萌唱「超主人公」一边运动减肥！", ""), "超主人公"),
+            (("一边听俊达萌唱「ダダダダダル」一边运动减肥！", ""), "ダダダダダル"),
+            (("一边听俊达萌唱「どりーむもーど」一边运动减肥！", ""), "どりーむもーど"),
+            (("一边听俊达萌唱「次元通信」一边运动减肥！", ""), "次元通信"),
+            (("一边听俊达萌唱「アダチ・レイ～kiritan ver～」一边运动减肥！", ""), "アダチ・レイ"),
+            # 标题里只有中文/英文说明的，不硬当曲名
+            (("【MV还原】Brainrot / Zundamon【NEUTRINO翻唱】Zundamon翻唱", ""), ""),
+            (("ぬぬぬ…／社会貢献/ネ土会ェ貝南犬☆カゞんIよ″るノDA!!｡", ""), ""),
+        ]
+        for args, want in cases:
+            self.assertEqual(want, vt._foreign_title_from_bilibili(*args), args[0])
+
+    def test_youtube_title_helpers(self):
+        """YouTube（noembed）标题 → 日文原名（实测 2026-12-15 的 10 条）。"""
+        cases = [
+            ("小さな世界　歌：AIきりたん（歌詞付き）", "小さな世界"),
+            ("ドキドキドン！一年生　歌：AIきりたん（歌詞付き）", "ドキドキドン！一年生"),
+            ("手のひらを太陽に　歌：AIきりたん（歌詞付き）", "手のひらを太陽に"),
+            ("翼をください（混声三部合唱）　歌：AIきりたん、AI謡子（歌詞付き）", "翼をください"),
+            ("ドレミのうた　歌：AIきりたん、AI謡子　（歌詞付き）", "ドレミのうた"),
+            ("一年生になったら 歌：AIきりたん、AI謡子 （歌詞付き）", "一年生になったら"),
+            ("ありがとうさようなら　歌：AIきりたん、AI謡子（歌詞付き）", "ありがとうさようなら"),
+            ("さよならぼくたちのほいくえん　歌：AIきりたん（歌詞付き）", "さよならぼくたちのほいくえん"),
+            ("はじめの一歩　歌：AIきりたん、AI謡子（歌詞付き）", "はじめの一歩"),
+            ("はらぺこあおむし(AIきりたん) 赤ちゃん泣き止む", "はらぺこあおむし"),
+        ]
+        for title, want in cases:
+            self.assertEqual(want, vt._foreign_title_from_youtube(title), title)
+
+    def test_gradient_text_and_fullwidth_cover(self):
+        """`{{gradient text|red,gold|{{lj|超主人公}}}}` 能展开；`（翻）` 全角也认。"""
+        self.assertEqual("超主人公",
+                         vt._plain_display("{{gradient text|red,gold|{{lj|超主人公}}}}"))
+        self.assertTrue(vt.HALL_COVER_RE.search("[[强风大背头]]（翻）"))
+        self.assertTrue(vt.HALL_COVER_RE.search("[[强风大背头]](翻)"))
+
+    def test_red_link_uses_bilibili_metadata_for_target_and_display(self):
+        """红链条目（无页面）：用 B 站视频标题/简介的日文原名当目标和显示名。"""
+        work = _work("东北切蒲英")
+        song = self._song("世界真细小", stations=(vt.STATION_YOUTUBE,))
+        work.songs.append(song)
+        work.flags.append({"title": "世界真细小", "ja": "世界真细小", "reason": "红链",
+                           "rank": vt.RANK_LEGEND, "station": vt.STATION_YOUTUBE,
+                           "year": "2020"})
+        entry = self._entry("世界真细小", "世界真细小", station=vt.STATION_YOUTUBE,
+                            video="1SNgffRZsRE", year="2020",
+                            page="NEUTRINO传说曲/YouTube投稿")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=True)), \
+                mock.patch.object(vt.wiki_api, "fetch_pages_text", return_value={}), \
+                mock.patch.object(vt.wiki_api, "redirect_targets", return_value={}), \
+                mock.patch.object(vt, "_youtube_oembed",
+                                  return_value={"title": "小さな世界　歌：AIきりたん（歌詞付き）",
+                                                "author_name": "みんなのおんがくしつ"}):
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(1, changed)
+        self.assertEqual("小さな世界", song.title)
+        self.assertEqual("小さな世界", song.ja)
+        self.assertFalse(song.page_exists)
+        self.assertIn("YouTube 视频标题", song.note)
+        self.assertIn("小さな世界", song.note)
+        self.assertEqual("小さな世界", work.flags[0]["title"])
+
+    def test_existing_page_keeps_link_and_shows_declared_japanese_name(self):
+        """站上已有中文页（`强风大背头`）：链接仍指原页，显示名写条目的日文原名。"""
+        work = _work("东北切蒲英")
+        song = self._song("强风大背头", page_exists=True,
+                          stations=(vt.STATION_BILIBILI,))
+        work.songs.append(song)
+        entry = self._entry("强风大背头", "强风大背头", video="BV19k4y1K7iE")
+        page = ("{{标题替换|{{lj|強風オールバック}}}}\n"
+                "{{VOCALOID Songbox|歌曲名称 = {{lj|強風オールバック}}<br/>强风大背头}}")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=True)), \
+                mock.patch.object(vt.wiki_api, "fetch_pages_text",
+                                  return_value={"强风大背头": page}), \
+                mock.patch.object(vt.wiki_api, "redirect_targets", return_value={}):
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(1, changed)
+        self.assertEqual("强风大背头", song.title)
+        self.assertEqual("強風オールバック", song.ja)
+        self.assertTrue(song.page_exists)
+        self.assertIn("站上已有条目「强风大背头」", song.note)
+
+    def test_redirect_uses_canonical_page_name(self):
+        """重定向页（`超主人公` → `超级主角`）：目标用真页名，显示名仍是日文原名。"""
+        work = _work("东北切蒲英")
+        song = self._song("超主人公", page_exists=True,
+                          stations=(vt.STATION_BILIBILI,))
+        work.songs.append(song)
+        entry = self._entry("超主人公", "超主人公", video="BV1vK5DzHECs", year="2025")
+        page = ("{{标题替换|{{gradient text|red,gold|{{lj|超主人公}}}}}}\n"
+                "{{VOCALOID Songbox|歌曲名称 = {{lj|超主人公}}}}")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=True)), \
+                mock.patch.object(vt.wiki_api, "fetch_pages_text",
+                                  return_value={"超主人公": page}), \
+                mock.patch.object(vt.wiki_api, "redirect_targets",
+                                  return_value={"超主人公": "超级主角"}):
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(1, changed)
+        self.assertEqual("超级主角", song.title)
+        self.assertEqual("超主人公", song.ja)
+
+    def test_confirmed_override_for_quoted_cover(self):
+        """`这么可爱真是抱歉`（B 站 view 取不到）：按用户确认的映射写 `可愛くてごめん`。"""
+        work = _work("东北切蒲英")
+        song = self._song("这么可爱真是抱歉", stations=(vt.STATION_BILIBILI,))
+        work.songs.append(song)
+        entry = self._entry("这么可爱真是抱歉", video="BV1zG4y1U7pR", year="2023",
+                            rank=vt.RANK_LEGEND)
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=True)), \
+                mock.patch.object(vt.wiki_api, "fetch_pages_text", return_value={}), \
+                mock.patch.object(vt.wiki_api, "redirect_targets", return_value={}), \
+                mock.patch.object(vt, "_foreign_bilibili_view", return_value={}):
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(1, changed)
+        self.assertEqual("可愛くてごめん", song.title)
+        self.assertEqual("可愛くてごめん", song.ja)
+        self.assertIn("按用户确认的日文原名", song.note)
+
+    def test_unknown_metadata_keeps_chinese_name(self):
+        """外站信息取不到、页面也没有：保留中文名，不乱改。"""
+        work = _work("东北切蒲英")
+        song = self._song("没名曲", ja="没名曲", stations=(vt.STATION_BILIBILI,))
+        work.songs.append(song)
+        entry = self._entry("没名曲", video="BV1unknown")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=True)), \
+                mock.patch.object(vt.wiki_api, "fetch_pages_text", return_value={}), \
+                mock.patch.object(vt.wiki_api, "redirect_targets", return_value={}), \
+                mock.patch.object(vt, "_foreign_bilibili_view", return_value={}):
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(0, changed)
+        self.assertEqual("没名曲", song.title)
+        self.assertEqual("没名曲", song.ja)
+
+    def test_switch_off_leaves_names_alone(self):
+        """`vocalist_foreign_names=False` 时整条路不跑。"""
+        work = _work("东北切蒲英")
+        song = self._song("世界真细小", stations=(vt.STATION_YOUTUBE,))
+        work.songs.append(song)
+        entry = self._entry("世界真细小", station=vt.STATION_YOUTUBE, video="1SNgffRZsRE")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_foreign_names=False)), \
+                mock.patch.object(vt, "_youtube_oembed") as oembed:
+            changed = vt._fill_foreign_names(work, [entry], "东北切蒲英")
+        self.assertEqual(0, changed)
+        self.assertEqual("世界真细小", song.title)
+        oembed.assert_not_called()

@@ -261,7 +261,8 @@ COVER_MARK_RE = re.compile(r"(?:\]\]|\}\})\s*\*")
 # 殿堂页里标「翻唱」的写法：`[[凤仙花]](翻)` / `{{假链|…}} (翻)`
 # ⚠️ 站上还会套 `-{…}-`（防繁简转换）：`|曲目 = -{[[初音ミクがやってこない愛のテーマ]]}-(翻)`
 # —— `]]` 后面多了一个 `}-`，旧正则认不出，翻唱曲就漏了 `*`（用户 2026-12-14 报的）。
-HALL_COVER_RE = re.compile(r"(?:\]\]|\}\}|-)\s*\(翻\)")
+# ⚠️ bilibili 页还有全角写法 `[[强风大背头]]（翻）`，旧正则只认半角，`强风大背头` 漏了 `*`。
+HALL_COVER_RE = re.compile(r"(?:\]\]|\}\}|-)\s*[（(]翻[）)]")
 # 殿堂页的色标（`|color = #D80000` / `|First color = #39C5BB |Second color = #D80000`）：
 # 标的是**这条记录属于谁**（MEIKO = #D80000；灰色 #777777 表示多人合唱，靠注释里的名单认）。
 # 「其他歌姬色标的红链」不该补进这位歌姬的模板（用户 2026-12-15：`初音ミクが来ないので
@@ -1311,6 +1312,7 @@ _PLAIN_TEMPLATE_RE = re.compile(r"\{\{([^{}]*)\}\}")
 _PLAIN_TEMPLATE_NAMES = frozenset({
     "color", "colour", "font", "lj", "ruby", "ルビ", "lang", "黑幕", "文字描边",
     "strike", "del", "center", "big", "small", "ruby-ja", "ruby_ja",
+    "gradient text", "gradient",
 })
 _PLAIN_TAG_RE = re.compile(
     r"</?(?:big|small|sub|sup|b|i|u|s|span|center|font|ruby|rb|rt|rp)\b[^>]*>",
@@ -2142,6 +2144,7 @@ def fill_from_vocadb(work: VocalistWork, hall_entries: Sequence[HallEntry] = (),
     _fill_years_from_vocadb(work, name, progress)                 # ① 只补年份，不算新曲子
     added = _add_red_link_choral_songs(work, name, hall_entries, progress)   # ②
     added += fill_red_links_from_vocadb(work, hall_entries, progress)        # ③
+    _fill_foreign_names(work, hall_entries, name, progress)                  # ④ bilibili / YouTube 条目的日文原名
     return added
 
 
@@ -2363,6 +2366,27 @@ def _pages_exist_loose(titles: Sequence[str]) -> Dict[str, bool]:
 # 这些歌（实测曲库 447 首只命中 2 条）。唯一能核的是 nicovideo 稿件本身 —— 标题/说明里
 # 几乎都写着歌姬名（25 条样本 24 条命中）。结果按稿件编号缓存，30 天有效。
 THUMBINFO_CACHE_TTL = 30 * 24 * 3600
+
+
+# ---------------------------------------------------------------- 外站条目的日文原名
+# bilibili / YouTube 的殿堂、传说页把曲目写成**中文译名**（`[[强风大背头]]`、`[[世界真细小]]`），
+# 这些页的条目名是中文，日文原名要靠别处补（用户 2026-12-15）：
+# * 站上已有条目（`强风大背头`、`超级主角`…）：正文的 `{{标题替换}}` / `|歌曲名称 =` 里有
+#   日文原名（`_declared_ja()`）—— 显示名写日文原名，链接仍指站上的页面（站上惯例：
+#   `{{lj|[[强风大背头|強風オールバック]]}}`，实测 `Template:歌爱雪/2023`）；
+# * 红链（`红军最强大`、`世界真细小`…）：中文名是殿堂页编辑翻的，红链按站上惯例直接写日文
+#   原名（`[[パラオナボーイ]]`）—— 原名从视频信息里取：bilibili 用 view 接口的标题/简介，
+#   YouTube 用 noembed 的 oEmbed 标题（本机直连 youtube 常被墙/证书拦，noembed 实测可用）。
+# 用户确认的固定映射（接口取不到原名时用）：`这么可爱真是抱歉`（B站 BV1zG4y1U7pR 报 62012）。
+FOREIGN_JA_OVERRIDES: Dict[str, str] = {
+    "这么可爱真是抱歉": "可愛くてごめん",
+}
+FOREIGN_CACHE_TTL = 30 * 24 * 3600
+# 视频标题/简介里不是曲名的词（歌姬名、说明词、投稿者）：候选里出现就丢掉
+_FOREIGN_SKIP_RE = re.compile(
+    r"きりたん|kiritan|切蒲英|東北|歌愛|俊达|ずんだ|Zundamon|歌詞|歌词|カバー|歌ってみた|"
+    r"日本語|中国軍歌|official|MIX|feat\b|FEAT|Ver\b|ver\b|Remix|remix|"
+    r"字幕|剪辑|搬运|翻唱|中日|AI\s*謡子|謡子", re.IGNORECASE)
 
 
 def _thumbinfo_cache_path(video_id: str) -> Optional[Path]:
@@ -3185,6 +3209,358 @@ def _thumbinfo_is_cover(info: dict) -> bool:
     text = " ".join([str((info or {}).get("title") or ""),
                      str((info or {}).get("tags") or "")])
     return bool(THUMBINFO_COVER_RE.search(text))
+
+
+def _foreign_names_enabled() -> bool:
+    """bilibili / YouTube 条目日文原名核对是否开启（`vocalist_foreign_names`，默认开）。"""
+    try:
+        return bool(getattr(get_config(), "vocalist_foreign_names", True))
+    except Exception as e:                        # noqa: BLE001
+        logging.debug("读vocalist_foreign_names失败（按开启处理）：%s", e)
+        return True
+
+
+def _foreign_clean_candidate(raw: str, title: str, allow_kanji: bool = True) -> str:
+    """视频标题/简介里抽出来的「候选曲名」清干净；不像日文原名就返回 ""。
+
+    `allow_kanji=False` 时只认带假名的（简介里的中文、英文说明不要）；
+    `allow_kanji=True` 给「标题里带 `「」` / `】…_` / `／` 分隔」这种强线索用
+    （`超主人公`、`強軍戦歌` 是纯汉字但确实是日文原名）。
+    """
+    value = _plain_display(str(raw or ""))
+    value = re.sub(r"[～〜~].*$", "", value).strip()
+    value = re.sub(r"^[\s#＃]+", "", value)
+    value = re.sub(r"[\s#＃]+$", "", value)
+    value = value.strip(" \t\r\n　「」『』【】（）()〈〉《》・、。，,:：;；!！?？~〜～-—―")
+    value = re.sub(r"\s+", " ", value).strip()
+    if not value or value == title or len(value) < 2 or len(value) > 40:
+        return ""
+    # 省略号/「ぬぬぬ…」这类感叹词不是曲名（`ぬぬぬ…／社会貢献/…` 的标题头）
+    if "…" in value or "‥" in value or "..." in value:
+        return ""
+    if _FOREIGN_SKIP_RE.search(value):
+        return ""
+    if KANA_RE.search(value):
+        return value
+    if allow_kanji and HAN_RE.search(value):
+        return value
+    return ""
+
+
+def _foreign_title_from_bilibili(title: str, desc: str = "") -> str:
+    """B 站视频的标题/简介 → 这首歌的日文原名；抽不出来返回 ""。
+
+    实测（用户 2026-12-15）两类标题：
+    * 搬运/自制的中文标题：`一边听俊达萌唱「はいよろこんで」…`、`【中国軍歌(日语中字)】強軍戦歌_强军战歌…`
+      —— 日文原名常在 `「…」`、`による…日本語…`、`】X_`、`＼X`、第一个 `/`/`／` 之前；
+    * 日文原标题：`トンチンカンフルエンサー ／ 南ノ南 FEAT.…`、`バイト巫女と純情アクアパッツァ / …`。
+    都不行时看简介：`BGM：… - X`、`本家様 X`、`#X`、`《X》`、`「X」`（只认带假名的，别把中文说明当曲名）。
+    """
+    title = str(title or "").strip()
+    desc = str(desc or "").strip()
+    raw_candidates: List[Tuple[str, bool]] = []       # (候选原文, 允许纯汉字)
+    for m in re.finditer(r"「([^「」]{1,40})」", title):
+        raw_candidates.append((m.group(1), True))
+    for m in re.finditer(r"による([^【】]{1,40}?)(?:日本語|吹替|の|$|】)", title):
+        raw_candidates.append((m.group(1), True))
+    for m in re.finditer(r"】\s*([^_【】\s]{2,30})_", title):
+        raw_candidates.append((m.group(1), True))
+    for m in re.finditer(r"[＼\\]\s*([^＼\\]{2,40})$", title):
+        raw_candidates.append((m.group(1), True))
+    head = re.split(r"\s*(?:／|/|_|\||｜)\s*|　|\s{2,}", title, maxsplit=1)[0].strip()
+    if head and head != title:
+        # 标题头只有带假名才算日文原标题（`【MV还原】Brainrot` 这种中文说明不要）
+        raw_candidates.append((head, bool(KANA_RE.search(head))))
+    if _looks_japanese_title(title) and KANA_RE.search(title):
+        raw_candidates.append((title, False))
+    for raw, allow_kanji in raw_candidates:
+        candidate = _foreign_clean_candidate(raw, title, allow_kanji=allow_kanji)
+        if candidate:
+            return candidate
+    desc_patterns = (
+        r"BGM\s*[:：]\s*[^\n\-–—]{0,40}[-–—]\s*([^\s（(【]{2,40})",
+        r"(?:本家様|原曲|元曲|作曲)\s*[:：]?\s*([^\s\n（(【▶]{2,40})",
+        r"曲名\s*[「『]([^」』]{2,40})[」』]",
+        r"「\s*#?\s*([^「」]{2,40}?)\s*」",
+        r"《\s*#?\s*([^《》]{2,40}?)\s*》",
+        r"#\s*([^\s#，。、,]{2,30})",
+    )
+    for pattern in desc_patterns:
+        for m in re.finditer(pattern, desc):
+            candidate = _foreign_clean_candidate(m.group(1), title, allow_kanji=False)
+            if candidate:
+                return candidate
+    return ""
+
+
+def _foreign_title_from_youtube(title: str) -> str:
+    """YouTube 视频标题 → 日文原名；抽不出来返回 ""。
+
+    实测 `みんなのおんがくしつ` 的标题：`小さな世界　歌：AIきりたん（歌詞付き）`、
+    `翼をください（混声三部合唱）　歌：AIきりたん、AI謡子（歌詞付き）`；
+    也有 `はらぺこあおむし(AIきりたん) 赤ちゃん泣き止む`（歌姬括注 + 说明）。
+    """
+    value = str(title or "").strip()
+    value = re.split(r"\s*歌\s*[:：]", value)[0].strip()
+    value = re.sub(r"[（(][^（()）]*(?:歌詞|合唱|カバー|cover|AI|カラオケ|オフボーカル)[^（()）]*[）)]",
+                   "", value, flags=re.IGNORECASE)
+    value = re.sub(r"[（(][^（()）]*[）)]\s*$", "", value).strip()
+    value = re.sub(r"\s+", " ", value).strip()
+    parts = value.split(" ")
+    if len(parts) > 1 and HAN_RE.search(parts[1]):
+        value = parts[0]
+    return _foreign_clean_candidate(value, title, allow_kanji=False)
+
+
+def _foreign_cache_path(kind: str, key: str) -> Optional[Path]:
+    try:
+        safe = re.sub(r"[^0-9A-Za-z_.\-]", "_", str(key or "").strip())
+        if not safe:
+            return None
+        return Path(get_output_path()) / kind / f"{safe}.json"
+    except Exception as e:                        # noqa: BLE001 - 拿不到目录就不缓存
+        logging.debug("取输出目录失败（外站信息这次不落盘）：%s", e)
+        return None
+
+
+def _read_foreign_cache(kind: str, key: str) -> Optional[dict]:
+    path = _foreign_cache_path(kind, key)
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        age = time.time() - float(data.get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age > FOREIGN_CACHE_TTL:
+        return None
+    info = data.get("data")
+    return info if isinstance(info, dict) else None
+
+
+def _write_foreign_cache(kind: str, key: str, info: Optional[dict]) -> None:
+    path = _foreign_cache_path(kind, key)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"at": time.time(), "data": _thumbinfo_for_cache(info)},
+                                        ensure_ascii=False, default=str), encoding="utf-8")
+        temporary.replace(path)
+    except (OSError, TypeError, ValueError) as e:
+        logging.debug("写外站信息缓存失败：%s", e)
+
+
+def _foreign_bilibili_view(bvid: str) -> dict:
+    """B 站 view 接口的 `data`（带 `output/bilibili_view/` 缓存）；失败返回 `{}`。
+
+    ⚠️ BV 号大小写敏感（`_entry_videos()` 会把编号转小写给 VocaDB 比对用，这里不能用它，
+    得直接用殿堂记录上原始大小写的编号）。
+    """
+    key = str(bvid or "").strip()
+    if not key:
+        return {}
+    cached = _read_foreign_cache("bilibili_view", key)
+    if cached is not None:
+        return cached
+    try:
+        from utils import source_filler
+        data = source_filler.bilibili_view(key)
+    except Exception as e:                        # noqa: BLE001 - 站外请求失败不影响生成
+        logging.warning("取bilibili视频信息失败（%s）：%s", key, e)
+        data = None
+    payload = None
+    if isinstance(data, dict):
+        payload = {field: data.get(field) for field in ("title", "desc", "owner", "tname", "dynamic")
+                   if data.get(field) is not None} or None
+    if payload:
+        _write_foreign_cache("bilibili_view", key, payload)
+    return payload or {}
+
+
+def _youtube_oembed(video_id: str) -> dict:
+    """YouTube 视频的 oEmbed（经 `noembed.com`，带缓存）；失败返回 `{}`。
+
+    本机直连 youtube 常被墙/证书拦，`noembed.com` 实测可用（用户 2026-12-15）；
+    它返回 `{"title": …, "author_name": …}`。请求之间停一下，别一口气冲十来发（用户报过
+    「youtube 从第 11 个开始没查」）。
+    """
+    key = str(video_id or "").strip()
+    if not key:
+        return {}
+    cached = _read_foreign_cache("youtube_oembed", key)
+    if cached is not None:
+        return cached
+    payload = None
+    try:
+        import requests
+        time.sleep(0.5)
+        response = requests.get("https://noembed.com/embed",
+                                params={"url": f"https://www.youtube.com/watch?v={key}"},
+                                timeout=20)
+        payload = response.json() if response.status_code == 200 else None
+    except Exception as e:                        # noqa: BLE001 - 站外请求失败不影响生成
+        logging.warning("取YouTube视频标题失败（%s）：%s", key, e)
+        payload = None
+    info = None
+    if isinstance(payload, dict) and payload.get("title"):
+        info = {"title": str(payload.get("title") or ""),
+                "author_name": str(payload.get("author_name") or "")}
+        _write_foreign_cache("youtube_oembed", key, info)
+    return info or {}
+
+
+def _foreign_name_from_metadata(platform: str, video_id: str) -> Tuple[str, str]:
+    """取外站视频的日文原名 → `(日文名, 来源说明)`；取不到 `("", "")`。"""
+    if platform == STATION_BILIBILI:
+        data = _foreign_bilibili_view(video_id)
+        if data:
+            name = _foreign_title_from_bilibili(str(data.get("title") or ""),
+                                                str(data.get("desc") or ""))
+            if name:
+                return name, "B站视频标题/简介"
+        return "", ""
+    if platform == STATION_YOUTUBE:
+        data = _youtube_oembed(video_id)
+        if data:
+            name = _foreign_title_from_youtube(str(data.get("title") or ""))
+            if name:
+                return name, "YouTube 视频标题"
+        return "", ""
+    return "", ""
+
+
+def _foreign_name_from_entries(entries: Sequence[HallEntry]) -> Tuple[str, str]:
+    """一条曲子的殿堂记录里挨个视频问外站元数据 → `(日文名, 来源说明)`。"""
+    for entry in entries:
+        for platform, video_id in entry.pvs:
+            video_id = str(video_id or "").strip()
+            if platform not in (STATION_BILIBILI, STATION_YOUTUBE) or not video_id:
+                continue
+            candidate, source = _foreign_name_from_metadata(platform, video_id)
+            if candidate:
+                return candidate, source
+    return "", ""
+
+
+def _fill_foreign_names(work: VocalistWork, hall_entries: Sequence[HallEntry],
+                        name: str, progress=None) -> int:
+    """bilibili / YouTube 条目的日文原名（用户 2026-12-15）。
+
+    殿堂页把这两边的曲目写成**中文译名**（`世界真细小`、`强风大背头`），这里在红链核对之后
+    把显示名改回日文原名：
+
+    * **站上已有条目**：抓正文取 `{{标题替换}}` / `歌曲名称`（`_declared_ja()`），链接仍指
+      站上的页面（是重定向就用重定向后的真页名），显示名写日文原名 —— 站上惯例
+      `{{lj|[[强风大背头|強風オールバック]]}}`；
+    * **红链**：用 B 站 view 接口的标题/简介、YouTube 的 noembed 标题取日文原名，目标和显示名
+      都换成日文原名（与 nico 红链一致）；取不到时按 `FOREIGN_JA_OVERRIDES` 补（用户确认过
+      的映射，如 `这么可爱真是抱歉` → `可愛くてごめん`）。
+
+    返回改名的条数；`progress` 用来给界面报进度。
+    """
+    if not _foreign_names_enabled():
+        return 0
+    name = str(name or "").strip()
+    if not name or not work.songs:
+        return 0
+    entries_by_name: Dict[str, List[HallEntry]] = {}
+    for entry in hall_entries:
+        if not any(station in (STATION_BILIBILI, STATION_YOUTUBE)
+                   and str(video or "").strip() for station, video in entry.pvs):
+            continue
+        for key in (str(entry.title or "").strip(), str(entry.ja or "").strip()):
+            if key:
+                entries_by_name.setdefault(key, []).append(entry)
+    targets: List[VocalistSong] = []
+    matched: Dict[int, List[HallEntry]] = {}
+    for song in work.songs:
+        found = entries_by_name.get(str(song.title or "").strip()) \
+            or entries_by_name.get(str(song.ja or "").strip())
+        if not found:
+            continue
+        targets.append(song)
+        matched[id(song)] = found
+    if not targets:
+        return 0
+    if progress is not None:
+        progress(f"正在核对 {len(targets)} 首 bilibili / YouTube 条目的日文原名…")
+    lookup = list(dict.fromkeys(
+        [str(song.title or "").strip() for song in targets]
+        + [str(song.ja or "").strip() for song in targets]))
+    lookup = [title for title in lookup if title]
+    texts: Dict[str, str] = {}
+    if lookup:
+        try:
+            texts = wiki_api.fetch_pages_text(lookup) or {}
+        except Exception as e:                    # noqa: BLE001 - 读不到就只按视频信息改
+            logging.debug("读已有条目正文失败（外站日文名只按视频信息改）：%s", e)
+            texts = {}
+    try:
+        redirects = wiki_api.redirect_targets(lookup) if lookup else {}
+    except Exception as e:                        # noqa: BLE001
+        logging.debug("读重定向失败：%s", e)
+        redirects = {}
+    changed = 0
+    for song in targets:
+        old_title = str(song.title or "").strip()
+        old_ja = str(song.ja or "").strip()
+        title, ja, origin = old_title, old_ja, ""
+        text = texts.get(old_title) or texts.get(old_ja) or ""
+        canonical = str(redirects.get(old_title) or redirects.get(old_ja) or "").strip()
+        declared = _declared_ja(text) if text else ""
+        if text:
+            title = canonical or old_title
+            if declared and declared != old_title:
+                ja = declared
+            else:
+                candidate, source = _foreign_name_from_entries(matched.get(id(song), ()))
+                if candidate and candidate not in (old_title, old_ja, declared):
+                    ja = candidate
+                    origin = f"按{source}的日文原名写「{candidate}」"
+            if not origin and (title != old_title or ja != old_ja):
+                origin = f"站上已有条目「{title}」，显示名按条目的日文原名写「{ja}」"
+        else:
+            override = FOREIGN_JA_OVERRIDES.get(old_title) or FOREIGN_JA_OVERRIDES.get(old_ja)
+            if override:
+                title, ja = override, override
+                origin = f"按用户确认的日文原名写「{override}」"
+            else:
+                candidate, source = _foreign_name_from_entries(matched.get(id(song), ()))
+                if candidate and candidate != old_title:
+                    title, ja = candidate, candidate
+                    origin = f"按{source}的日文原名写「{candidate}」"
+        if title == old_title and ja == old_ja:
+            continue
+        song.title = title
+        song.ja = ja
+        if text:
+            song.page_exists = True
+        if origin:
+            song.note = "；".join(filter(None, [song.note, origin]))
+            song.flag = "；".join(filter(None, [song.flag, origin]))
+        changed += 1
+        for flag in work.flags or ():
+            if not isinstance(flag, dict):
+                continue
+            if str(flag.get("title") or "").strip() == old_title \
+                    and str(flag.get("ja") or "").strip() in (old_ja, old_title, ""):
+                flag["title"] = title
+                flag["ja"] = ja
+                if origin:
+                    flag["reason"] = "；".join(filter(None, [str(flag.get("reason") or ""), origin]))
+        logging.info("外站条目「%s」→ 目标「%s」/ 日文名「%s」（%s）",
+                     old_title, title, ja, origin or "页面补齐")
+    if changed:
+        logging.info("bilibili/YouTube条目日文名核对：%d/%d条有更新", changed, len(targets))
+        work.summary = "；".join(filter(None, [work.summary, f"外站条目日文名核对 {changed} 条"]))
+    return changed
 
 
 def audit_red_links(work: VocalistWork) -> List[dict]:
