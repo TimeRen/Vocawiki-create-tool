@@ -182,7 +182,10 @@ class VocalistPanel(QtWidgets.QWidget):
         finally:
             self._loading = False
         self._update_preview()
-        self.review_button.setEnabled(bool(work and work.flags))
+        pending = self._pending_reviews()
+        self.review_button.setText(f"人工复核待定项（{len(pending)}）" if pending
+                                   else "人工复核待定项")
+        self.review_button.setEnabled(bool(pending))
         self.set_status("栏 / 站点 / 年份都能双击改；拿不准的点「人工复核待定项」")
 
     def reset(self) -> None:
@@ -307,24 +310,59 @@ class VocalistPanel(QtWidgets.QWidget):
         self.set_status("已恢复成刚抓下来的样子", "ok")
 
     # ------------------------------------------------------------ 人工复核
+    def _song_for_flag(self, flag: Dict[str, Any]) -> Optional[vt.VocalistSong]:
+        """待复核项 → 曲目：先按 `(条目名, 日文名)` 认，重名红链（同名二创）才不会错位。"""
+        if self.work is None:
+            return None
+        title = str((flag or {}).get("title") or "").strip()
+        ja = str((flag or {}).get("ja") or "").strip()
+        if ja:
+            song = next((item for item in self.work.songs
+                         if item.title == title and item.ja == ja), None)
+            if song is not None:
+                return song
+        return next((item for item in self.work.songs if item.title == title), None)
+
+    def _pending_reviews(self) -> List[Dict[str, Any]]:
+        """要人工复核的项：`work.flags` 里的 + 红链审计挑出来的可疑红链（同一首只出现一次）。"""
+        if self.work is None:
+            return []
+        items: List[Dict[str, Any]] = []
+        seen = set()
+        for flag in self.work.flags or []:
+            if not isinstance(flag, dict):
+                continue
+            song = self._song_for_flag(flag)
+            if song is None or id(song) in seen:
+                continue
+            seen.add(id(song))
+            items.append({"song": song, "reason": str(flag.get("reason") or "")})
+        for row in vt.audit_red_links(self.work):
+            song = self._song_for_flag(row)
+            if song is None or id(song) in seen:
+                continue
+            seen.add(id(song))
+            items.append({"song": song,
+                          "reason": f"红链审计：{row.get('problem') or ''}"})
+        return items
+
     def _review_flags(self) -> None:
-        """把待复核的曲子一条一条摆出来让用户定（用户 2026-09-30 要求）。"""
-        if self.work is None or not self.work.flags:
+        """把待复核 / 可疑红链的曲子一条一条摆出来让用户定（用户 2026-09-30 / 2026-12-15）。"""
+        items = self._pending_reviews()
+        if not items:
             self.set_status("没有需要复核的曲子", "ok")
             return
-        items = list(self.work.flags)
         fixed = skipped = deleted = 0
-        for index, flag in enumerate(items, start=1):
-            song = next((item for item in self.work.songs if item.title == flag.get("title")),
-                        None)
-            if song is None:
+        accepted = set(getattr(self.work, "audit_ok", ()) or ())
+        for index, item in enumerate(items, start=1):
+            song = item["song"]
+            if song not in self.work.songs:
                 continue
-            choice, values = self._review_song(index, len(items), song, flag.get("reason") or "")
+            choice, values = self._review_song(index, len(items), song, item["reason"])
             if choice == "stop":
                 break
             if choice == "delete":
-                # 「删除此项」（用户 2026-10-01）：这条曲子（红链 / 专辑曲 / 本来就不该收）
-                # 直接不要了，连待复核一起划掉。
+                # 「删除此项」（用户 2026-10-01）：这一首不要了，连待复核一起划掉。
                 if song in self.work.songs:
                     self.work.songs.remove(song)
                 deleted += 1
@@ -332,15 +370,22 @@ class VocalistPanel(QtWidgets.QWidget):
             if choice != "accept":
                 skipped += 1
                 continue
-            rank, stations, year = values
+            rank, stations, year, title, ja, cover = values
             if rank and rank != song.rank:
                 song.set_rank(rank)
             if stations:
                 song.set_stations(stations)
             if year:
                 song.year = year
+            if title:
+                song.title = title
+            if ja:
+                song.ja = ja
+            song.cover = bool(cover)
             song.flag = ""
+            accepted.add((song.title, song.ja))
             fixed += 1
+        self.work.audit_ok = accepted
         self.work.flags = []
         self._loading = True
         try:
@@ -348,6 +393,7 @@ class VocalistPanel(QtWidgets.QWidget):
         finally:
             self._loading = False
         self._update_preview()
+        self.review_button.setText("人工复核待定项")
         self.review_button.setEnabled(False)
         message = f"已处理{fixed}条待复核"
         if deleted:
@@ -358,10 +404,14 @@ class VocalistPanel(QtWidgets.QWidget):
 
     def _review_song(self, index: int, total: int, song: vt.VocalistSong, reason: str
                      ) -> tuple:
-        """复核一条 → `(选择, (栏, 站点, 年份))`，选择是 accept / delete / skip / stop。"""
+        """复核一条 → `(选择, (栏, 站点, 年份, 条目名, 日文名, 翻唱))`。
+
+        用户 2026-12-15：红链的条目名 / 日文名 / 翻唱 `*` 也要能在这里改 ——
+        自动清洗没认对的（`Get_Down舞`、`红辣椒`、`Pretender`）复核时直接改掉。
+        """
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle(f"人工复核（{index}/{total}）")
-        dialog.setMinimumWidth(460)
+        dialog.setMinimumWidth(480)
         layout = QtWidgets.QVBoxLayout(dialog)
         title = QtWidgets.QLabel(f"{song.title}（{song.ja or '无日文名'}）", dialog)
         font = title.font()
@@ -376,7 +426,8 @@ class VocalistPanel(QtWidgets.QWidget):
         layout.addWidget(note)
         source = QtWidgets.QLabel(
             f"现在的判断：{song.rank} / {'、'.join(song.stations) or '（没站点）'} / "
-            f"{song.year or '（没年份）'}（{song.source or '来源不明'}）", dialog)
+            f"{song.year or '（没年份）'}（{song.source or '来源不明'}；"
+            f"{'站上已有条目' if song.page_exists else '红链'}）", dialog)
         source.setWordWrap(True)
         layout.addWidget(source)
 
@@ -393,6 +444,15 @@ class VocalistPanel(QtWidgets.QWidget):
         year_edit = QtWidgets.QLineEdit(song.year, dialog)
         year_edit.setPlaceholderText("投稿年，例如2024")
         form.addRow("年份", year_edit)
+        title_edit = QtWidgets.QLineEdit(song.title, dialog)
+        title_edit.setPlaceholderText("维基上的条目名（模板里链到这一页；红链就是还没建的条目）")
+        form.addRow("条目名", title_edit)
+        ja_edit = QtWidgets.QLineEdit(song.ja, dialog)
+        ja_edit.setPlaceholderText("日文原名（模板里写 [[条目名|日文名]]）")
+        form.addRow("日文名", ja_edit)
+        cover_box = QtWidgets.QCheckBox("翻唱：模板里标 *", dialog)
+        cover_box.setChecked(bool(song.cover))
+        form.addRow("翻唱", cover_box)
         layout.addLayout(form)
 
         buttons = QtWidgets.QHBoxLayout()
@@ -413,9 +473,11 @@ class VocalistPanel(QtWidgets.QWidget):
         stop.clicked.connect(lambda: (choice.update(value="stop"), dialog.reject()))
         dialog.exec_()
         if choice["value"] != "accept":
-            return choice["value"], ("", [], "")
+            return choice["value"], ("", [], "", "", "", False)
         return "accept", (rank_edit.currentText().strip(), _split_list(station_edit.text()),
-                          year_edit.text().strip())
+                          year_edit.text().strip(),
+                          title_edit.text().strip() or song.title,
+                          ja_edit.text().strip(), cover_box.isChecked())
 
     # ------------------------------------------------------------ 预览 / 保存
     def _update_preview(self) -> None:
@@ -436,19 +498,50 @@ class VocalistPanel(QtWidgets.QWidget):
                                  + (" …" if len(specs) > 8 else ""))
         counts = vt.rank_counts(self.work)
         detail = "、".join(f"{rank} {count}" for rank, count in counts.items())
+        pending = len(self._pending_reviews())
         self.count_label.setText(f"{len(self.work.songs)}首（{detail}）· "
                                  f"{len(specs)}个页面"
-                                 + (f" · {len(self.work.flags)}条待复核"
-                                    if self.work.flags else ""))
+                                 + (f" · {pending}条待复核" if pending else ""))
+
+    def _confirm_unreviewed(self, pending: List[Dict[str, Any]]) -> bool:
+        """还有没复核 / 可疑红链 → 弹确认：`True` 继续保存，`False` 回去复核（推荐）。
+
+        用户 2026-12-15：生成结果里还有「红链目标 / 中文名」这种没校对的东西时，
+        默认拦一下让人先复核（但**不硬禁止**，明确点「仍要继续」就放行）。
+        """
+        samples = "；".join(f"{item['song'].title}（{item['reason'] or '待复核'}）"
+                           for item in pending[:5])
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle("还有未复核的曲子")
+        box.setText(f"还有{len(pending)}条没人工复核或看起来可疑（红链目标 / 中文名）。")
+        box.setInformativeText(f"例如：{samples}" + ("…" if len(pending) > 5 else ""))
+        review = box.addButton("去复核（推荐）", QtWidgets.QMessageBox.AcceptRole)
+        proceed = box.addButton("仍要继续", QtWidgets.QMessageBox.DestructiveRole)
+        box.setDefaultButton(review)
+        box.exec_()
+        if box.clickedButton() is not proceed:
+            return False
+        accepted = set(getattr(self.work, "audit_ok", ()) or ())
+        accepted |= {(str(item["song"].title or "").strip(),
+                      str(item["song"].ja or "").strip()) for item in pending}
+        self.work.audit_ok = accepted
+        self.work.flags = []
+        return True
 
     def _on_save(self) -> None:
         if self.work is None:
             return
         if not self.work.songs:
             self.set_status("一首曲子都没有，模板会是空的", "warn")
-        if self.work.flags:
-            self.set_status(f"还有{len(self.work.flags)}条没复核（可以点「人工复核待定项」，"
-                            "也可以就这么继续）", "warn")
+        pending = self._pending_reviews()
+        if pending and not self._confirm_unreviewed(pending):
+            self.set_status(f"还有{len(pending)}条没复核或可疑红链，先点「人工复核待定项」"
+                            "看一遍再保存", "warn")
+            return
+        if pending:
+            self.review_button.setText("人工复核待定项")
+            self.review_button.setEnabled(False)
         unknown = self.work.yearless()
         if self.work.split and unknown:
             logging.warning("有%d首曲子没有年份，拆分成子页时它们不会被写进任何年份页：%s",

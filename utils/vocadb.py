@@ -1036,6 +1036,7 @@ def _artist_song(item: dict) -> dict:
     return {"name": next((value for value in names if value), ""),
             "id": item.get("id") or 0,
             "date": date if len(date) == 10 else "",
+            "songType": str(item.get("songType") or ""),
             "singers": tuple(value for value in singers if value),
             "pvs": tuple((str(pv.get("service") or ""), str(pv.get("pvId") or ""))
                          for pv in item.get("pvs") or [])}

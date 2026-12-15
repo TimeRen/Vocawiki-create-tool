@@ -1018,13 +1018,16 @@ class RedLinkHallSongTest(unittest.TestCase):
         self.assertEqual(6000, catalog.call_args.kwargs["limit"])   # 配置里最多翻多少首
         song = work.songs[0]
         # 殿堂曲的注释日期取殿堂页的投稿时间（`2010-12-23 23:01`），不是条目/VocaDB 的日期
-        self.assertEqual(("炎上的christmas", "炎上のメリークリスマス", "2010",
+        # 2026-12-15 起：殿堂页的中文名 `炎上的christmas` 按 VocaDB 的日文原名做红链目标、
+        # 显示名也用日文原名（不再写 `[[炎上的christmas|炎上のメリークリスマス]]`）
+        self.assertEqual(("炎上のメリークリスマス", "炎上のメリークリスマス", "2010",
                           "2010-12-23 23:01"),
                          (song.title, song.ja, song.year, song.date))
         self.assertEqual([(vt.RANK_HALL, vt.STATION_NICO)], song.places)
         self.assertIn("VocaDB", song.note)
+        self.assertIn("按日文原名改成", song.note)
         self.assertEqual(1, len(work.flags))                 # 补进来的一律进待复核
-        self.assertIn("{{lj|<!--12-23 23:01-->[[炎上的christmas|炎上のメリークリスマス]]}}",
+        self.assertIn("{{lj|<!--12-23 23:01-->[[炎上のメリークリスマス]]}}",
                       vt._songs_line([song]))
 
     def test_cover_mark_on_the_matching_entry_is_kept(self):
@@ -1050,15 +1053,29 @@ class RedLinkHallSongTest(unittest.TestCase):
             self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
         self.assertEqual([], work.songs)
 
-    def test_entry_with_an_article_is_left_to_the_category_path(self):
+    def test_entry_with_an_article_is_still_added_with_a_note(self):
+        """站上已有条目 ≠ 收过本歌姬：原曲条目在站上、这位歌姬还没收录时照样收（方案 A）。
+
+        实测（用户 2026-12-15）东北切蒲英的 `[[剪切线]](翻)`、`[[吃苹果之歌|まわすんごのうた]]`
+        都指向站上已有的原曲条目 —— 旧逻辑 `if exists.get(title): continue` 把它们静默丢掉了。
+        这条有 VocaDB 的日文原名，目标是红链 `炎上のメリークリスマス`、备注写明原曲条目已在站上。
+        """
         work = _work()
         with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
                 mock.patch.object(vt.vocadb, "find_artists", return_value=[{"id": 191, "name": "歌愛ユキ"}]), \
                 mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog()), \
                 mock.patch.object(vt.wiki_api, "pages_exist",
                                   return_value={"炎上的christmas": True}):
-            self.assertEqual(0, vt.fill_red_links_from_vocadb(work, self._entries()))
-        self.assertEqual([], work.songs)
+            self.assertEqual(1, vt.fill_red_links_from_vocadb(work, self._entries()))
+        song = work.songs[0]
+        # 站上已有 `炎上的christmas` 这个条目、殿堂页也没给另一个日文写法的二创名 →
+        # 保留原条目链接（同曲翻唱），显示名用 VocaDB 的日文原名
+        self.assertEqual(("炎上的christmas", "炎上のメリークリスマス"),
+                         (song.title, song.ja))
+        self.assertTrue(song.page_exists)
+        self.assertIn("站上已经有「炎上的christmas」这个条目，但还没收录歌爱雪", song.note)
+        self.assertIn("{{lj|<!--12-23 23:01-->[[炎上的christmas|炎上のメリークリスマス]]}}",
+                      vt._songs_line([song]))
 
     def test_songs_already_in_the_work_are_not_looked_up(self):
         """分类 / 既有模板里已经有的曲子不算红链（`known` 里就不该再查一遍）。"""
@@ -1130,7 +1147,8 @@ class RedLinkHallSongTest(unittest.TestCase):
                 mock.patch.object(vt.vocadb, "artist_catalog", return_value=catalog), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_red_links_from_vocadb(work, entries))
-        self.assertEqual(["青蓝光芒"], [song.title for song in work.songs])
+        # 2026-12-15 起目标用 VocaDB 的日文原名（`青蓝光芒` 是殿堂页上的中文写法）
+        self.assertEqual(["青く青く光る"], [song.title for song in work.songs])
 
     def test_youtube_only_temple_red_link_is_not_added(self):
         """只上了 YouTube 殿堂页的红链**不收**（用户 2026-12-14 人工修正 `Template:东北切蒲英`）。
@@ -1217,7 +1235,7 @@ class RedLinkHallSongTest(unittest.TestCase):
                 mock.patch.object(vt.vocadb, "artist_catalog", return_value=self._catalog()), \
                 mock.patch.object(vt.wiki_api, "pages_exist", return_value={}):
             self.assertEqual(1, vt.fill_from_vocadb(work, self._entries()))
-        self.assertEqual(["炎上的christmas"], [song.title for song in work.songs])
+        self.assertEqual(["炎上のメリークリスマス"], [song.title for song in work.songs])
         self.assertIn("VocaDB 核出 1 首红链殿堂 / 传说曲", work.summary)
 
 
@@ -3069,7 +3087,8 @@ class ThumbinfoFallbackTest(unittest.TestCase):
         self.assertEqual(1, added)
         thumbinfo.assert_called_once_with("sm36410688")
         song = work.songs[0]
-        self.assertEqual(("深红", "深紅"), (song.title, song.ja))
+        # 2026-12-15 起：稿件洗净后的日文原名 `深紅` 同时做红链目标与显示名
+        self.assertEqual(("深紅", "深紅"), (song.title, song.ja))
         self.assertEqual("殿堂页（稿件核对）", song.source)
         self.assertIn("sm36410688", song.note)
         self.assertIn("标题/说明", song.note)
@@ -3087,19 +3106,35 @@ class ThumbinfoFallbackTest(unittest.TestCase):
                 work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
         self.assertEqual([], work.songs)
 
-    def test_titles_already_checked_by_vocadb_or_existing_are_skipped(self):
+    def test_titles_already_checked_by_vocadb_are_skipped(self):
+        """VocaDB 那条路已经核过的分桶键 → 不用再查稿件。"""
         work = _work("东北切蒲英")
         with mock.patch.object(vt, "get_config",
                                return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
                 mock.patch.object(vt, "_thumbinfo") as thumbinfo, \
-                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": True}):
-            # 条目已经建好 → 由分类那条路管
-            self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
-                work, {"深红": [self._entry()]}, set(), "东北切蒲英"))
-            # VocaDB 已经核过 → 不用再查稿件
+                mock.patch.object(vt, "_pages_exist_loose", return_value={}):
             self.assertEqual(0, vt._fill_red_links_from_thumbinfo(
                 work, {"深红": [self._entry()]}, {"深红"}, "东北切蒲英"))
         thumbinfo.assert_not_called()
+
+    def test_existing_page_is_still_added_with_a_note(self):
+        """站上已有条目、但这位歌姬还没收录 → 稿件核到后照样补进模板（方案 A）。
+
+        实测 `キセキ` 指向站上已存在的条目时旧逻辑直接跳过；现在按日文原名补进来并注明。
+        """
+        work = _work("东北切蒲英")
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
+                mock.patch.object(vt, "_thumbinfo", return_value=self.INFO), \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": True}):
+            added = vt._fill_red_links_from_thumbinfo(
+                work, {"深红": [self._entry()]}, set(), "东北切蒲英")
+        self.assertEqual(1, added)
+        song = work.songs[0]
+        self.assertEqual(("深紅", "深紅"), (song.title, song.ja))
+        self.assertTrue(song.page_exists)
+        self.assertIn("原曲条目「深红」已在站上", song.note)
+        self.assertIn("但没收录东北切蒲英这一版", song.note)
 
     def test_title_is_cleaned_of_credits_and_original_singer(self):
         """稿件标题里的歌姬标注、说明、原曲歌手不能留在红链的显示名里。
@@ -3229,3 +3264,94 @@ class ThumbinfoFallbackTest(unittest.TestCase):
             self.assertIsNone(vt._read_thumbinfo_cache("sm1"))
             path.write_text('{"at": 0, "info": {"id": "sm1"}}', encoding="utf-8")
             self.assertIsNone(vt._read_thumbinfo_cache("sm1"))     # 过期（at=0）
+
+
+class RedLinkCleanupTest(unittest.TestCase):
+    """用户 2026-12-15 的 NEUTRINO 红链清洗：二创独立成条、同曲合并、色标路不重复。"""
+
+    def _entry(self, title, ja="", video="sm1", year="2020",
+               page="NEUTRINO殿堂曲/2020年投稿", colors=()):
+        return vt.HallEntry(title, ja, vt.RANK_HALL, vt.STATION_NICO, year, page=page,
+                            pvs=(("niconico", video),), colors=tuple(colors))
+
+    def test_derivative_with_own_japanese_name_gets_its_own_red_link(self):
+        """`[[吃苹果之歌|まわすんごのうた]]`：原曲条目已在站上，但这是独立的二创 → 用日文原名。"""
+        entry = self._entry("吃苹果之歌", "まわすんごのうた", "sm36687739")
+        self.assertEqual(("まわすんごのうた", "まわすんごのうた", True),
+                         vt._red_link_names(entry, "まわすんごのうた", True,
+                                            "まわすんごのうた"))
+
+    def test_derivative_without_japanese_name_keeps_the_original_page(self):
+        """`[[吃苹果之歌|brikas之歌]]`：核不到日文原名 → 仍挂原曲条目、显示名写二创名。"""
+        entry = self._entry("吃苹果之歌", "brikas之歌", "sm36695679")
+        self.assertEqual(("吃苹果之歌", "brikas之歌", False),
+                         vt._red_link_names(entry, "", True, ""))
+
+    def test_cover_on_existing_page_keeps_the_link_and_shows_japanese_name(self):
+        """`[[剪切线]](翻)`：同曲翻唱保留已有条目链接，显示名用日文原名。"""
+        entry = self._entry("剪切线", "剪切线", "sm1")
+        self.assertEqual(("剪切线", "キリトリセン", False),
+                         vt._red_link_names(entry, "キリトリセン", True, "キリトリセン"))
+
+    def test_marks_skips_buckets_already_consumed_by_vocadb_or_thumbinfo(self):
+        """色标那条路要跳过 VocaDB / 稿件已消费的 PV —— NEUTRINO 2020 段成对重复的根因。"""
+        work = _work("东北切蒲英")
+        work.hall_colors = ("#7F3D61",)
+        entries = [self._entry("青苹果", "青苹果", "sm1", colors=("#7F3D61",)),
+                   self._entry("红苹果", "红苹果", "sm2", colors=("#7F3D61",))]
+        with mock.patch.object(vt, "_pages_exist_loose", return_value={}):
+            added, _skipped = vt._fill_red_links_from_marks(
+                work, entries, "东北切蒲英", ("#7F3D61",),
+                skip_keys={("niconico", "sm1")})
+        self.assertEqual(1, added)
+        self.assertEqual(["红苹果"], [song.title for song in work.songs])
+
+    def test_thumbinfo_reports_consumed_keys(self):
+        """稿件核对命中的桶键要回传，供色标那条路跳过。"""
+        work = _work("东北切蒲英")
+        info = {"id": "sm36410688", "title": "【AIきりたん】深紅 / 島谷ひとみ【カバー】",
+                "description": "きりたんに歌ってもらいました", "date_utc8": "2008-12-01"}
+        entry = vt.HallEntry("深红", "深紅", vt.RANK_HALL, vt.STATION_NICO, "2008",
+                             page="NEUTRINO殿堂曲/2008年投稿",
+                             pvs=(("niconico", "sm36410688"),))
+        consumed = []
+        with mock.patch.object(vt, "get_config",
+                               return_value=mock.Mock(vocalist_thumbinfo_probe=True)), \
+                mock.patch.object(vt, "_thumbinfo", return_value=info), \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={"深红": False}):
+            added = vt._fill_red_links_from_thumbinfo(
+                work, {("niconico", "sm36410688"): [entry]}, set(), "东北切蒲英",
+                consumed=consumed)
+        self.assertEqual(1, added)
+        self.assertEqual([("niconico", "sm36410688")], consumed)
+
+    def test_vocadb_song_without_song_type_borrows_cover_from_upload(self):
+        """VocaDB 标 Mashup / 旧缓存缺 songType 时，翻唱与否看稿件标题和标签。
+
+        实测 `对二氯苯×反氯化苯`（281823 是 Mashup，稿件 tags 写「東北きりたんカバー曲」）。
+        """
+        work = _work("东北切蒲英")
+        entry = vt.HallEntry("对二氯苯×反氯化苯", "", vt.RANK_HALL, vt.STATION_NICO, "2020",
+                             page="NEUTRINO殿堂曲/2020年投稿",
+                             pvs=(("niconico", "sm36853018"),))
+        catalog = [{"id": 281823,
+                    "name": "パラジクロロベンゼン×アンチクロロベンゼン",
+                    "date": "2020-05-13", "singers": ("東北きりたん",),
+                    "pvs": (("NicoNicoDouga", "sm36853018"),),
+                    "songType": "Mashup"}]
+        info = {"id": "sm36853018",
+                "title": "【AIきりたん】パラジクロロベンゼン×アンチクロロベンゼン 合わせてみた【ガルナ/オワタP】",
+                "tags": "東北きりたんカバー曲 合わせてみた"}
+        with mock.patch.object(vt, "_red_link_catalog_limit", return_value=6000), \
+                mock.patch.object(vt.vocadb, "find_artists",
+                                  return_value=[{"id": 36207, "name": "東北きりたん"}]), \
+                mock.patch.object(vt.vocadb, "artist_catalog", return_value=catalog), \
+                mock.patch.object(vt.wiki_api, "pages_exist", return_value={}), \
+                mock.patch.object(vt, "_pages_exist_loose", return_value={}), \
+                mock.patch.object(vt, "_thumbinfo", return_value=info):
+            added = vt.fill_red_links_from_vocadb(work, [entry])
+        self.assertEqual(1, added)
+        song = work.songs[0]
+        self.assertEqual("パラジクロロベンゼン×アンチクロロベンゼン", song.title)
+        self.assertTrue(song.cover)
+        self.assertIn("标成翻唱", song.note)

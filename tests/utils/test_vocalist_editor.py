@@ -157,6 +157,24 @@ class MultiPageApiTest(unittest.TestCase):
         self.assertIsNone(context["exists"])              # 还没查过
         self.assertFalse(context["family"]["available"])
         self.assertFalse(context["disambig"]["needed"])
+        self.assertEqual([], context["warnings"])
+        self.assertEqual(0, context["unreviewedCount"])
+
+    def test_context_reports_red_link_warnings_and_unreviewed(self):
+        """用户 2026-12-15：保存 / 提交前要能拿到红链审计和未复核条数。"""
+        from utils import vocalist_template as vt
+        self.work.songs.append(vt.VocalistSong(
+            title="红辣椒(歌曲)", ja="红辣椒", year="2020",
+            places=[("殿堂曲", "niconico")], page_exists=False,
+            source="殿堂页（VocaDB 核对）", flag="红链"))
+        self.work.flags.append({"title": "红辣椒(歌曲)", "ja": "红辣椒", "reason": "红链"})
+        with mock.patch.object(ve.wiki_api, "article_url", return_value="https://x/T"), \
+                mock.patch.object(ve.wiki_api, "origin", return_value="https://voca.wiki/"):
+            context = self.api.get_context()
+        self.assertEqual(1, context["unreviewedCount"])
+        self.assertEqual(["红辣椒(歌曲)"], [item["title"] for item in context["warnings"]])
+        self.assertIn("红链目标", context["warnings"][0]["problem"])
+        self.assertIn("还没人工复核", context["warnings"][0]["problem"])
 
     def test_select_switches_the_page_and_its_text(self):
         text = self.api.select(2)

@@ -128,7 +128,8 @@ class VocalistPanelTest(BasePanelTest):
 
     def test_review_dialog_writes_back(self):
         with mock.patch.object(self.panel, "_review_song",
-                               return_value=("accept", ("殿堂曲", ["bilibili"], "2024"))):
+                               return_value=("accept", ("殿堂曲", ["bilibili"], "2024",
+                                                        "", "", False))):
             self.panel._review_flags()
         song = self.work.songs[2]
         self.assertEqual("殿堂曲", song.rank)
@@ -152,10 +153,77 @@ class VocalistPanelTest(BasePanelTest):
         self.assertIn("Category:歌爱雪模板", self.panel.pages_label.text())   # 分类页也算一页
         self.assertIn("5 个页面", self.panel.count_label.text())
 
+    def test_review_dialog_can_fix_the_link_and_the_cover_mark(self):
+        """用户 2026-12-15：红链的中文名 / 翻唱 `*` 在复核弹窗里就能改。"""
+        with mock.patch.object(self.panel, "_review_song",
+                               return_value=("accept", ("殿堂曲", ["niconico"], "2024",
+                                                        "紅蓮の弓矢", "紅蓮の弓矢", True))):
+            self.panel._review_flags()
+        song = self.work.songs[2]
+        self.assertEqual("紅蓮の弓矢", song.title)
+        self.assertEqual("紅蓮の弓矢", song.ja)
+        self.assertTrue(song.cover)
+
+    def test_review_lists_suspicious_red_links_too(self):
+        """带下划线的红链 / 中文红链（`Get_Down舞`、`红辣椒`）即使没进 flags 也要摆出来。"""
+        self.work.songs.append(vt.VocalistSong(
+            title="红辣椒(歌曲)", ja="红辣椒", year="2020",
+            places=[("殿堂曲", "niconico")], source="殿堂页（VocaDB 核对）",
+            page_exists=False))
+        self.work.songs.append(vt.VocalistSong(
+            title="红辣椒", ja="红辣椒", year="2020",
+            places=[("殿堂曲", "niconico")], source="殿堂页（VocaDB 核对）",
+            page_exists=False))
+        pending = self.panel._pending_reviews()
+        titles = [item["song"].title for item in pending]
+        self.assertIn("红辣椒(歌曲)", titles)
+        self.assertIn("红辣椒", titles)
+        self.assertEqual(3, len(titles))          # 1 条 flags（深海）+ 2 条可疑红链
+
+    def test_review_matches_duplicates_by_title_and_ja(self):
+        """同名二创（`吃苹果之歌` 三首）按 `(条目名, 日文名)` 认，不会复核错。"""
+        self.work.songs.append(vt.VocalistSong(
+            title="吃苹果之歌", ja="まわすんごのうた", year="2020",
+            places=[("殿堂曲", "niconico")], page_exists=False, flag="x"))
+        self.work.songs.append(vt.VocalistSong(
+            title="吃苹果之歌", ja="brikas之歌", year="2020",
+            places=[("殿堂曲", "niconico")], page_exists=False, flag="y"))
+        self.work.flags.append({"title": "吃苹果之歌", "ja": "brikas之歌", "reason": "y"})
+        pending = self.panel._pending_reviews()
+        picked = [item["song"].ja for item in pending if item["song"].title == "吃苹果之歌"]
+        self.assertEqual(["brikas之歌"], picked)
+
+    def test_reviewed_red_link_is_accepted_afterwards(self):
+        self.work.songs.append(vt.VocalistSong(
+            title="Get_Down舞", ja="Get_Down舞", year="2020",
+            places=[("殿堂曲", "niconico")], source="殿堂页（VocaDB 核对）",
+            page_exists=False, flag="红链"))
+        self.work.flags.append({"title": "Get_Down舞", "ja": "Get_Down舞", "reason": "红链"})
+        self.assertTrue(vt.audit_red_links(self.work))
+        with mock.patch.object(self.panel, "_review_song",
+                               return_value=("accept", ("殿堂曲", ["niconico"], "2020",
+                                                        "Get_Down舞", "Get_Down舞", False))):
+            self.panel._review_flags()
+        self.assertEqual([], vt.audit_red_links(self.work))
+
+    def test_save_blocks_until_reviewed_or_confirmed(self):
+        """用户 2026-12-15：还有没复核 / 可疑红链时默认拦下来，点「仍要继续」才放行。"""
+        seen = []
+        self.panel.saved.connect(seen.append)
+        with mock.patch.object(self.panel, "_confirm_unreviewed", return_value=False):
+            self.panel._on_save()
+        self.assertEqual([], seen)
+        self.assertIn("没复核", self.panel.status_label.text())
+        with mock.patch.object(self.panel, "_confirm_unreviewed", return_value=True) as confirm:
+            self.panel._on_save()
+        self.assertEqual([self.work], seen)
+        self.assertEqual(1, confirm.call_count)
+
     def test_save_warns_about_yearless_songs_and_emits(self):
         seen = []
         self.panel.saved.connect(seen.append)
-        self.panel._on_save()
+        with mock.patch.object(self.panel, "_confirm_unreviewed", return_value=True):
+            self.panel._on_save()
         self.assertEqual([self.work], seen)
         self.assertIn("取不到投稿年", self.panel.status_label.text())
 

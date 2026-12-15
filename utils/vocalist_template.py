@@ -221,6 +221,22 @@ REMIX_ENTRY_RE = re.compile(r"^.+?[／/]\s*(?P<who>[^／/」\s]+)\s*(?i:remix)\s
 REMIX_WORD_RE = re.compile(r"(?i:remix)|リミックス")
 SONGBOX_CARD_RE = re.compile(r"\{\{\s*[^|{}\n]*Songbox/card\s*\|([^}]*)\}\}", re.IGNORECASE)
 ENTRY_COVER_RE = re.compile(r"\[\[\s*(?:Category|分类)\s*[:：]\s*翻唱歌曲")
+
+
+# 「红链清洗」用的几个判断（用户 2026-12-15 反馈截图：`Template:东北切蒲英` 2020 年
+# 殿堂曲里全是 `[[Get_Down舞|辻野朱里的阿姨洗铁路]]`、`[[崖上的波妞#相关音乐|悬崖上的苹果姬]]`
+# 这类原曲 / 外站式红链和中文显示名）。
+# 有假名（平假名 / 片假名 / 半角片假名）才算「像日文原名」；纯汉字（`红辣椒`、`苹果颂`、
+# `产地危机`、`切蜂草★`）不能拿去盖掉 VocaDB / 稿件核到的日文原名。
+KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]")
+HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+# 不可靠的红链目标：带下划线（`Get_Down舞`）、带章节锚点（`崖上的波妞#相关音乐`）、
+# 原曲消歧义括号（`红辣椒(歌曲)`、`青鸟(火影忍者)`、`深红(岛谷瞳)`）
+SUSPECT_TARGET_RE = re.compile(r"[_#]|[（(][^（）()]{1,16}[）)]$")
+# 单页殿堂页里的年份小标题：`NEUTRINO殿堂曲` 等按年分段（`{{导航标题|2020}}`）
+NAV_TITLE_RE = re.compile(r"\{\{\s*导航标题\s*\|\s*(\d{4})\s*\}\}")
+# 稿件标题 / 标签写着「カバー」「歌ってみた」→ 翻唱（殿堂页漏写 `(翻)` 时靠它）
+THUMBINFO_COVER_RE = re.compile(r"カバー|歌ってみた|cover", re.IGNORECASE)
 # 信息框里的「收录专辑」：写了它、又一个投稿 ID 都没有 → 专辑曲（见 `song_fact()`）
 SONGBOX_ALBUM_RE = re.compile(r"\|\s*(?:收录专辑|专辑|Album)\s*=\s*\S", re.IGNORECASE)
 SINGER_PARAM_RE = re.compile(r"\|\s*演唱\s*=\s*([^\n]*)")
@@ -928,7 +944,15 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
         return []
     base = RANK_LEVELS.get(info["rank"], 1)
     entries: List[HallEntry] = []
+    # 单页殿堂页按 `{{导航标题|2020}}` 分段（`NEUTRINO殿堂曲` 等）：
+    # 标题里没有年份时，每条记录的年份取它前面最近的年份小标题（用户 2026-12-15）。
+    nav_years = [(m.start(), m.group(1)) for m in NAV_TITLE_RE.finditer(str(text or ""))]
+    nav_index = 0
+    nav_year = ""
     for match in HALL_ENTRY_CALL_RE.finditer(str(text or "")):
+        while nav_index < len(nav_years) and nav_years[nav_index][0] < match.start():
+            nav_year = nav_years[nav_index][1]
+            nav_index += 1
         block = _balanced_call(str(text), match.start())
         value = HALL_ENTRY_RE.search(block)
         if not value:
@@ -964,7 +988,7 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
         colors, color_note = _hall_colors(block)
         entries.append(HallEntry(title=target, ja=ja or target,
                                  rank=LEVEL_TITLES.get(level, RANK_HALL),
-                                 station=info["station"], year=info["year"], page=title,
+                                 station=info["station"], year=info["year"] or nav_year, page=title,
                                  cover=cover, unlinked=bool(fake),
                                  singer=clean_title(singer.group(1)) if singer else "",
                                  pvs=_hall_videos(block),
@@ -2010,6 +2034,7 @@ def vocadb_song(name: str) -> Optional[dict]:
                 "singers": tuple(value for value in singers if value),
                 "pvs": tuple((str(pv.get("service") or ""), str(pv.get("pvId") or ""))
                              for pv in item.get("pvs") or []),
+                "songType": str(item.get("songType") or ""),
                 "url": f"{VOCADB_SONG_PAGE}{item.get('id')}" if item.get("id") else ""}
     return None
 
@@ -2157,7 +2182,7 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
     own_colors = tuple(getattr(work, "hall_colors", ()) or ())
-    buckets: Dict[str, List[HallEntry]] = {}
+    buckets: Dict[Tuple[str, str], List[HallEntry]] = {}
     for entry in hall_entries:
         if name not in _hall_singers(entry.singer):
             continue
@@ -2165,41 +2190,54 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
             continue
         if entry.title in known or (entry.ja and entry.ja in known):
             continue
-        buckets.setdefault(entry.title, []).append(entry)
+        buckets.setdefault(_red_link_bucket_key(entry), []).append(entry)
     if not buckets:
         return 0
     added = 0
     skipped_other = 0
     if progress is not None:
         progress(f"正在核 {len(buckets)} 首红链合唱曲的歌姬名单…")
-    missing = wiki_api.pages_exist(list(buckets))
-    for title, entries in buckets.items():
+    missing = wiki_api.pages_exist([str(entries[0].title or "").strip()
+                                    for entries in buckets.values()])
+    for _key, entries in buckets.items():
+        title = str(entries[0].title or "").strip()
         if missing.get(title, False):
             continue                          # 条目已经有了 —— 由分类那条路管
         found = vocadb_song(entries[0].ja or title)
         if not found or not _singer_matches(found.get("singers") or (), name):
             continue                          # VocaDB 上歌姬名单里没有这位歌姬
-        song = VocalistSong(title=title, ja=entries[0].ja or title,
+        real_ja = str(found.get("name") or "").strip()
+        target, ja, renamed = _red_link_names(entries[0], real_ja, False, real_ja)
+        if target in known or ja in known:
+            continue
+        cover = (any(entry.cover for entry in entries)
+                 or str(found.get("songType") or "") == "Cover")
+        song = VocalistSong(title=target, ja=ja,
                             year=found.get("year") or entries[0].year,
                             date=_song_hall_date(entries) or found.get("date", ""),
                             page_exists=False,
+                            cover=cover,
                             deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（合唱，VocaDB 核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)   # YouTube 上的殿堂曲站上不列（同分类那条路）
         if _red_link_falls_into_other(song):
             logging.info("殿堂页上的合唱红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
-                         "「其他」栏也只收已有条目），不收", title)
+                         "「其他」栏也只收已有条目），不收", target)
             skipped_other += 1
             continue
         if found.get("year") and "取不到投稿年" in str(song.note):
             song.note = song.note.replace("；取不到投稿年", "")
+        origin = (f"殿堂页上写的是「{title}」，按日文原名改成「{target}」"
+                  if renamed and title != target else "")
         song.note = "；".join(filter(None, [
             f"殿堂页里写着「歌手 = {entries[0].singer}」但条目还没建（红链）；"
-            f"VocaDB 歌姬名单里有 {name}，按原样补进来", song.note,
+            f"VocaDB 歌姬名单里有 {name}，按原样补进来", origin, song.note,
             _vocadb_note(found, play_counts(found.get("pvs") or ()))]))
         song.flag = song.note + ("" if song.year else "；取不到投稿年（拆分成年份子页时要你指定）")
         work.songs.append(song)
+        known.add(target)
+        known.add(ja)
         added += 1
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
@@ -2455,14 +2493,21 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     殿堂页上那些 `|曲目 = [[风的归来]]` 的**红链**条目，niconico 那套 `{{Temple Song}}`
     页**不写 `|歌手 =`**、条目又还没建（分类 `Category:<歌姬>歌曲` 里当然也没有）——
     维基上没有任何地方说得清这首歌属于谁。唯一能核的是 VocaDB：把这位歌姬的曲库拉下来
-    （`vocadb.artist_songs()`），用殿堂页给的 PV 编号（`|nnd_id` / `|yt_id` / `|bb_id`）
+    （`vocadb.artist_catalog()`），用殿堂页给的 PV 编号（`|nnd_id` / `|yt_id` / `|bb_id`）
     在里面找，找着了、歌姬名单里也确实有她才补进来。
 
-    **只按 PV 编号认**（不按歌名猜）：歌名跨语言对不上（殿堂页写的是中文条目名、
-    VocaDB 上是日文原名），而且同名歌到处都是。补进来的每一条都写进待复核（曲目页弹窗），
-    用户能逐条核对 / 删掉 —— 与 `fill_from_vocadb()` ② 合唱曲那条路一个口径。
-    翻多少首由 `config.yaml` 的 `vocalist_vocadb_catalog` 决定（0 = 关掉这一步）。
-    返回补进来的条数；VocaDB 被挡 / 网络失败都当「没做成」，不打断生成。
+    用户 2026-12-15（`NEUTRINO殿堂曲` 红链清洗）之后的口径：
+    * **分桶按 PV**（`_red_link_bucket_key`）：同一原曲下多首二创 / 翻唱各自成条；
+    * 红链目标 / 显示名用 `_red_link_names()` 定：VocaDB 的真实日文原名优先，不再把
+      殿堂页的中文显示名 / 萌百式链（`Get_Down舞`、`崖上的波妞#相关音乐`、`红辣椒(歌曲)`）
+      原样写进 `{{lj|…}}`；
+    * 站上已有条目（原曲页 / 翻唱页）也能收（`exists` 不再直接 `continue`）：同曲翻唱
+      保留原条目链接并注明「站上已有条目、还没收录本歌姬」，二创改用日文原名独立成条。
+
+    **只按 PV 编号认**（不按歌名猜）：歌名跨语言对不上，而且同名歌到处都是。补进来的每一条
+    都写进待复核（曲目页弹窗），用户能逐条核对 / 删掉 —— 与 `fill_from_vocadb()` ② 合唱曲
+    那条路一个口径。翻多少首由 `config.yaml` 的 `vocalist_vocadb_catalog` 决定
+    （0 = 关掉这一步）。返回补进来的条数；VocaDB 被挡 / 网络失败都当「没做成」，不打断生成。
     """
     limit = _red_link_catalog_limit()
     full = _red_link_full_catalog()
@@ -2472,13 +2517,16 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     own_colors = tuple(getattr(work, "hall_colors", ()) or ())
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
-    buckets: Dict[str, List[HallEntry]] = {}
+    # ⚠️ 分桶键用 PV，不再只用条目名：殿堂页上同一首原曲常被好几首二创 / 翻唱共用
+    # （实测 `吃苹果之歌` 三首、`我们曾如此亲密地在一起` 两首，用户 2026-12-15），
+    # 只按名字会把它们并成一条、只剩最后一个显示名。
+    buckets: Dict[Tuple[str, str], List[HallEntry]] = {}
     for entry in hall_entries:
         if not entry.pvs:
             continue                          # 殿堂页没给 PV 编号 → 认不了归属
         if entry.title in known or (entry.ja and entry.ja in known):
             continue
-        buckets.setdefault(entry.title, []).append(entry)
+        buckets.setdefault(_red_link_bucket_key(entry), []).append(entry)
     if not buckets:
         return 0
     if progress is not None:
@@ -2511,7 +2559,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
     for song in songs:
         for video in _vocadb_videos(song.get("pvs") or ()):
             by_pv.setdefault(video, song)
-    for title, entries in buckets.items():
+    for _key, entries in buckets.items():
         hits: List[Tuple[HallEntry, dict]] = []
         for entry in entries:
             if not _hall_entry_belongs(entry, name, own_colors):
@@ -2524,31 +2572,54 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         # 只用**对得上号的那几条记录**来定栏 / 站点 / 年份：同一首歌在殿堂页上往往还挂着
         # 别位歌姬的翻版（实测 `强风大背头` 有 KAITO / 音街鳗 / 初音未来 好几个），
         # 拿它们定位置就写错了 —— 这里每条记录都有 PV 为证，是这位歌姬自己的版本。
-        matched.append((title, [entry for entry, _hit in hits], hits[0][1]))
-    exists = _pages_exist_loose([title for title, _entries, _hit in matched]) if matched else {}
+        matched.append((str(hits[0][0].title or "").strip(),
+                        [entry for entry, _hit in hits], hits[0][1]))
+    exists_title = (_pages_exist_loose([title for title, _entries, _hit in matched])
+                    if matched else {})
     added = 0
     skipped_other = 0                 # 红链只上了 YouTube 殿堂页 → 兜进「其他」也不收
     used: Dict[object, str] = {}      # VocaDB 曲目 id → 已经补进来的标题（同曲不同名时去重）
+    renamed_count = 0
     for title, entries, found in matched:
-        if exists.get(title, False):
-            continue                          # 条目已经有了 —— 由分类那条路管
         key = found.get("id") or found.get("name") or title
         if key in used:
             logging.info("殿堂页上的「%s」与已经补进来的「%s」是VocaDB上的同一首歌，跳过",
                          title, used[key])
             continue
-        ja = next((entry.ja for entry in entries if entry.ja and entry.ja != title), "")
-        ja = ja or str(found.get("name") or "").strip() or title
-        if title in known or ja in known:
-            # 这首歌我们已经有了（殿堂页换了个名字写：实测 `Sing a song` 就是站上已建条目的
-            # `Singason`）—— 别再补一条同曲不同名的，不然模板里会出现两遍
-            logging.info("殿堂页上的红链「%s」（%s）就是站上已有的条目，跳过", title, ja)
+        real_ja = str(found.get("name") or "").strip()
+        old_page = bool(exists_title.get(title, False))
+        target, ja, renamed = _red_link_names(entries[0], real_ja, old_page, real_ja)
+        if target != title:
+            exists_page = old_page or bool(_pages_exist_loose([target]).get(target, False))
+        else:
+            exists_page = old_page
+        if target in known or ja in known:
+            # 这首歌我们已经有了（殿堂页换了个名字写 / 改成了日文原名）—— 别再补一条
+            logging.info("殿堂页上的红链「%s」（%s）就是站上已有的条目，跳过", target, ja)
             continue
-        song = VocalistSong(title=title, ja=ja,
-                            year=entries[0].year or str(found.get("date") or "")[:4],
-                            date=_song_hall_date(entries) or str(found.get("date") or ""),
-                            page_exists=False,
-                            cover=any(entry.cover for entry in entries),
+        cover = any(entry.cover for entry in entries)
+        cover_note = ""
+        if not cover and str(found.get("songType") or "") == "Cover":
+            cover = True
+            cover_note = "VocaDB上标着是翻唱（Cover），但殿堂页没写「(翻)」，补上「*」"
+        if not cover and str(found.get("songType") or "") != "Cover":
+            # VocaDB 缓存里没有 songType（旧缓存）或标的是 Mashup（实测
+            # `对二氯苯×反氯化苯` = 281823 Mashup，稿件 tags 却写着「きりたんカバー曲」）：
+            # 翻唱与否问 nicovideo 稿件（稿件标题/标签里的「カバー」「歌ってみた」）
+            for video_id in (str(pv).strip() for entry in entries
+                             for station, pv in entry.pvs
+                             if str(station) == STATION_NICO and str(pv).strip()):
+                info = _thumbinfo(video_id)
+                if info and _thumbinfo_is_cover(info):
+                    cover = True
+                    cover_note = "稿件标题/标签里写了「カバー」/「歌ってみた」，标成翻唱"
+                    break
+        date = _song_hall_date(entries) or str(found.get("date") or "")
+        song = VocalistSong(title=target, ja=ja,
+                            year=entries[0].year or date[:4],
+                            date=date,
+                            page_exists=exists_page,
+                            cover=cover,
                             deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（VocaDB 核对）")
         _fill_from_hall(song, entries)
@@ -2559,35 +2630,53 @@ def fill_red_links_from_vocadb(work: VocalistWork,
             # Vocawiki 已有条目，红链唯一收录理由是上殿堂 / 传说页；YouTube 殿堂又不列，
             # 兜进「其他」两边都违反
             logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
-                         "「其他」栏也只收已有条目），不收", title)
+                         "「其他」栏也只收已有条目），不收", target)
             skipped_other += 1
             continue
-        used[key] = title
+        used[key] = target
         # ⚠️ `source` 要**最后**写：`_fill_from_hall()` 会把它覆盖成「殿堂页：<页面>」，
         # 这一条是 VocaDB 核对出来的，界面上要能看出来（殿堂页名写在 note 里了）
         song.source = "殿堂页（VocaDB 核对）"
-        song.note = "；".join(filter(None, [
-            f"殿堂页（{entries[0].page}）上写着这首歌，但条目还没建（红链）、"
-            f"殿堂页也没写「歌手」；按 PV 编号在 VocaDB 上核到是 {name} 唱的，按原样补进来",
-            song.note, _vocadb_note(found)]))
+        via = f"按PV编号在VocaDB上核到是{name}唱的"
+        if exists_page and target != title:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌；原曲条目「{title}」已在站上，"
+                    f"但没收录{name}这一版；{via}，用「{target}」补进来")
+        elif exists_page:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌；站上已经有「{title}」这个条目，"
+                    f"但还没收录{name}；{via}，先补进来")
+        else:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌，但条目还没建（红链）、"
+                    f"殿堂页也没写「歌手」；{via}，按原样补进来")
+        origin = (f"殿堂页上写的是「{title}」，按日文原名改成「{target}」"
+                  if renamed and title != target else "")
+        song.note = "；".join(filter(None, [base, origin, cover_note, song.note,
+                                           _vocadb_note(found)]))
         song.flag = song.note + ("" if song.year else "；取不到投稿年（拆分成年份子页时要你指定）")
         work.songs.append(song)
-        known.add(title)
+        known.add(target)
         known.add(ja)
         added += 1
+        if renamed and target != title:
+            renamed_count += 1
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
     # VocaDB 里查不到的红链（殿堂页不写歌手 + VocaDB 没记录：东北切蒲英的 NEUTRINO
     # 翻唱稿就是这种）再按 nicovideo 稿件的标题/说明核一轮。
-    thumb_added = _fill_red_links_from_thumbinfo(work, buckets,
-                                                {title for title, _entries, _hit in matched},
-                                                name, artists, progress)
+    matched_keys = {_red_link_bucket_key(entry)
+                    for _title, entries, _found in matched for entry in entries}
+    thumb_keys: List[object] = []
+    thumb_added = _fill_red_links_from_thumbinfo(work, buckets, matched_keys,
+                                                name, artists, progress,
+                                                consumed=thumb_keys)
     # 色标 / 灰色注释 / `|歌手 =` 明确写着是她的红链：VocaDB 与稿件都没核到也直接认领
-    #（实测 `Uninstall` 2007 殿堂 sm476733 色标 `#D80000`，VocaDB 里没有 MEIKO 这一版）
-    marks_added, marks_skipped = _fill_red_links_from_marks(work, hall_entries, name,
-                                                            own_colors, progress)
+    #（实测 `Uninstall` 2007 殿堂 sm476733 色标 `#D80000`，VocaDB 里没有 MEIKO 这一版）。
+    # ⚠️ 跳过 VocaDB / 稿件已经消费过的桶：同一 PV 别按殿堂页上的中文名再补一条
+    #（用户 2026-12-15：NEUTRINO 2020 殿堂段成对重复的根因）
+    marks_added, marks_skipped = _fill_red_links_from_marks(
+        work, hall_entries, name, own_colors, progress,
+        skip_keys=matched_keys | set(thumb_keys))
     skipped_other += marks_skipped
     total = added + thumb_added + marks_added
     if total:
@@ -2597,6 +2686,9 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         if added:
             work.summary = "；".join(filter(None, [work.summary,
                                                   f"VocaDB 核出 {added} 首红链殿堂 / 传说曲"]))
+    if renamed_count:
+        work.summary = "；".join(filter(None, [work.summary,
+                                              f"按日文原名改写红链 {renamed_count} 条"]))
     if skipped_other:
         work.summary = "；".join(filter(None, [
             work.summary,
@@ -2606,7 +2698,8 @@ def fill_red_links_from_vocadb(work: VocalistWork,
 
 def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEntry],
                                name: str, own_colors: Sequence[str] = (),
-                               progress=None) -> Tuple[int, int]:
+                               progress=None,
+                               skip_keys: Sequence[object] = ()) -> Tuple[int, int]:
     """按殿堂记录上的归属记号（色标 / 灰色注释 / `|歌手 =`）直接认领红链 → `(收了几首, 跳过几首)`。
 
     实测 MEIKO：`Uninstall`（`[[Uninstall/Voca主|Uninstall]](翻)<ref>…账号注销而删除</ref>`，
@@ -2615,7 +2708,11 @@ def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEn
     稿件核对永远补不进来；殿堂页的色标本身就是归属证据（用户 2026-12-15 总表比对）。
     只认**明确**写着是她的：`|歌手 =` 里有她、灰色注释名单里有她、或色标是她的主色
     （`own_colors`）；拿不到色表时一条都不直收（退回 VocaDB / 稿件那两条路）。
-    条目页已存在、且殿堂页显示名与目标名相同的跳过（那是原曲页，不是她的翻唱条目）。
+    分桶同样按 PV（`_red_link_bucket_key`）—— 共用同一个原曲条目的多首二创各自成条；
+    站上已有条目的红链也按 `_red_link_names()` 定目标（同曲翻唱保留原条目链接、
+    二创独立成条，用户 2026-12-15 方案 A）。
+    `skip_keys`：VocaDB / 稿件那两条路已经消费过的分桶键 —— 同一 PV 别再按殿堂页上的
+    中文名补一遍（NEUTRINO 2020 殿堂段成对重复的根因）。
     """
     name = str(name or "").strip()
     if not name:
@@ -2629,11 +2726,14 @@ def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEn
     known_videos = {video for entry in hall_entries
                     if entry.title in known or (entry.ja and entry.ja in known)
                     for video in _entry_videos(entry)}
-    buckets: Dict[str, List[HallEntry]] = {}
+    skip = set(skip_keys or ())           # VocaDB / 稿件核对已经消费过的桶（PV）
+    buckets: Dict[Tuple[str, str], List[HallEntry]] = {}
     for entry in hall_entries:
         title = str(entry.title or "").strip()
         if not title or title in known:
             continue
+        if _red_link_bucket_key(entry) in skip:
+            continue                          # VocaDB / 稿件那条路已经核过了，别再补一遍
         if set(_entry_videos(entry)) & known_videos:
             continue                          # 这首已经收过了（换个写法 / 繁体）
         singers = _hall_singers(entry.singer)
@@ -2647,24 +2747,24 @@ def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEn
                 owned = bool(mine) and any(str(color).strip().upper() in mine
                                             for color in entry.colors)
         if owned:
-            buckets.setdefault(title, []).append(entry)
+            buckets.setdefault(_red_link_bucket_key(entry), []).append(entry)
     if not buckets:
         return 0, 0
-    exists = _pages_exist_loose(list(buckets))
+    exists = _pages_exist_loose([str(entries[0].title or "").strip()
+                                 for entries in buckets.values()])
     added = 0
     skipped_other = 0
-    for title, entries in buckets.items():
-        if exists.get(title, False) and all(entry.ja == title for entry in entries):
-            continue
-        display = next((entry.ja for entry in entries if entry.ja and entry.ja != title), "")
-        ja = display or title
-        if title in known or ja in known:
+    for _key, entries in buckets.items():
+        title = str(entries[0].title or "").strip()
+        exists_page = bool(exists.get(title, False))
+        target, ja, renamed = _red_link_names(entries[0], "", exists_page, "")
+        if target in known or ja in known:
             continue
         date = _song_hall_date(entries)
-        song = VocalistSong(title=title, ja=ja,
+        song = VocalistSong(title=target, ja=ja,
                             year=entries[0].year or date[:4],
                             date=date,
-                            page_exists=bool(exists.get(title, False)),
+                            page_exists=exists_page,
                             cover=any(entry.cover for entry in entries),
                             deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（色标核对）")
@@ -2672,17 +2772,25 @@ def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEn
         _drop_youtube_hall(song, None, entries)
         if _red_link_falls_into_other(song):
             logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
-                         "「其他」栏也只收已有条目），不收", title)
+                         "「其他」栏也只收已有条目），不收", target)
             skipped_other += 1
             continue
         song.source = "殿堂页（色标核对）"
-        song.note = "；".join(filter(None, [
-            f"殿堂页（{entries[0].page}）上标着是{name}的（色标／歌手／注释），但条目还没建、"
-            f"VocaDB与稿件里也没核到这一版，按殿堂记录补进来",
-            song.note]))
+        if exists_page and target == title:
+            base = (f"殿堂页（{entries[0].page}）上标着是{name}的（色标／歌手／注释）；"
+                    f"站上已经有「{title}」这个条目，但还没收录{name}，先补进来")
+        elif target != title:
+            base = (f"殿堂页（{entries[0].page}）上写着「{title}」并标着是{name}的"
+                    f"（色标／歌手／注释）；用「{target}」补进来")
+        else:
+            base = (f"殿堂页（{entries[0].page}）上标着是{name}的（色标／歌手／注释），但条目还没建、"
+                    f"VocaDB与稿件里也没核到这一版，按殿堂记录补进来")
+        origin = (f"殿堂页上写的是「{title}」，按日文原名改成「{target}」"
+                  if renamed and title != target else "")
+        song.note = "；".join(filter(None, [base, origin, song.note]))
         song.flag = song.note
         work.songs.append(song)
-        known.add(title)
+        known.add(target)
         known.add(ja)
         added += 1
         if len(work.flags) < MAX_FLAGS:
@@ -2787,9 +2895,10 @@ def _thumbinfo_mentions(haystack: str, candidates: Sequence[str]) -> bool:
     return False
 
 
-def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[HallEntry]],
-                                   skip_titles: Sequence[str], name: str,
-                                   artists: Sequence[dict] = (), progress=None) -> int:
+def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[object, List[HallEntry]],
+                                   skip_titles: Sequence[object], name: str,
+                                   artists: Sequence[dict] = (), progress=None,
+                                   consumed: Optional[List[object]] = None) -> int:
     """VocaDB 曲库里也查不到的红链：按 nicovideo 稿件的**标题 / 说明**核对歌姬。
 
     东北切蒲英的 NEUTRINO 殿堂红链全是 P 主翻唱：殿堂页**不写 `|歌手 =`**（所以
@@ -2797,7 +2906,11 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
     但稿件标题/说明里几乎都写着歌姬名（实测 25 条样本 24 条命中，见
     `users/东北切蒲英` 那次排查）。只对**殿堂页给了 niconico 稿件编号**的红链做，
     命中就补进模板并写进待复核、备注里写清「按稿件标题/说明判定」——用户能逐条删。
+    用户 2026-12-15 之后：`skip_titles` 可以是分桶键（`(站点, PV)` 元组）或旧写法的条目名；
+    目标 / 显示名同样走 `_red_link_names()`（稿件清洗后的日文原名优先，站上已有条目也收）。
     开关：`vocalist_thumbinfo_probe`（默认开）。
+    `consumed`：传个 list 进来，稿件核对命中的桶键会写进去 —— 下游的色标那条路要跳过
+    这些桶，别再按殿堂页上的名字补一遍（同 PV 重复）。
     """
     try:
         settings = get_config()
@@ -2818,21 +2931,28 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
     if not name or not buckets:
         return 0
     own_colors = tuple(getattr(work, "hall_colors", ()) or ())
-    pending: Dict[str, List[HallEntry]] = {}
-    for title, entries in buckets.items():
-        if title in skip_titles:
+    skip = set(skip_titles or ())
+    pending: Dict[object, List[HallEntry]] = {}
+    for key, entries in buckets.items():
+        if not entries:
+            continue
+        title = _red_link_key_title(key, entries)
+        if (key in skip or title in skip
+                or any(str(entry.title or "") in skip for entry in entries)):
             continue                          # VocaDB 那条路已经核过了
         nico = [entry for entry in entries
                 if any(str(station) == STATION_NICO and str(pv).strip()
                        for station, pv in entry.pvs)
                 and _hall_entry_belongs(entry, name, own_colors)]
         if nico:
-            pending[title] = nico
+            pending[key] = nico
     if not pending:
         return 0
     known = {str(song.title or "").strip() for song in work.songs}
     known |= {str(song.ja or "").strip() for song in work.songs}
-    pending = {title: entries for title, entries in pending.items() if title not in known}
+    pending = {key: entries for key, entries in pending.items()
+               if _red_link_key_title(key, entries) not in known
+               and not any((str(entry.ja or "").strip()) in known for entry in entries)}
     if not pending:
         return 0
     candidates = _thumbinfo_singer_names(name, artists)
@@ -2845,11 +2965,13 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
                      len(pending), skipped)
     if progress is not None:
         progress(f"正在按 nicovideo 稿件信息核 {len(pending)} 首红链殿堂 / 传说曲…")
-    exists = _pages_exist_loose(list(pending))
-    matched: List[Tuple[str, List[HallEntry], dict]] = []
-    for title, entries in pending.items():
+    exists = _pages_exist_loose([_red_link_key_title(key, entries)
+                                 for key, entries in pending.items()])
+    matched: List[Tuple[object, List[HallEntry], dict]] = []
+    for key, entries in pending.items():
+        title = _red_link_key_title(key, entries)
         if exists.get(title):
-            continue                          # 条目已经有了 —— 由分类那条路管
+            pass                              # 站上已有条目也收（方案 A），只影响备注
         for entry in entries:
             video_id = next((str(pv).strip() for station, pv in entry.pvs
                              if str(station) == STATION_NICO and str(pv).strip()), "")
@@ -2858,8 +2980,10 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
                 continue
             haystack = f"{info.get('title') or ''}\n{info.get('description') or ''}"
             if _thumbinfo_mentions(haystack, candidates):
-                matched.append((title, [entry], info))
+                matched.append((key, [entry], info))
                 break
+    if consumed is not None:
+        consumed.extend(key for key, _entries, _info in matched)
     if not matched:
         if skipped:
             logging.info("红链殿堂 / 传说曲里这次没核出%s的曲目（还有%d首没查）", name, skipped)
@@ -2868,51 +2992,75 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[str, List[H
         return 0
     added = 0
     skipped_other = 0
+    renamed_count = 0
     used: Dict[str, str] = {}
-    for title, entries, info in matched:
+    for key, entries, info in matched:
+        title = _red_link_key_title(key, entries)
         if title in known:
             continue
-        ja = next((entry.ja for entry in entries if entry.ja and entry.ja != title), "")
-        ja = ja or _thumbinfo_song_title(info) or title
-        key = f"{info.get('id') or ''}:{title}"
-        if key in used or ja in known:
+        old_page = bool(exists.get(title, False))
+        real_ja = _thumbinfo_song_title(info)
+        target, ja, renamed = _red_link_names(entries[0], real_ja, old_page, real_ja)
+        if target != title:
+            exists_page = old_page or bool(_pages_exist_loose([target]).get(target, False))
+        else:
+            exists_page = old_page
+        if target in known or ja in known:
+            continue
+        use_key = f"{info.get('id') or ''}:{target}"
+        if use_key in used:
             continue
         date = (_song_hall_date(entries)
                 or str(info.get("date_utc8") or "")[:10]
                 or str(info.get("date_jst") or "")[:10])
-        song = VocalistSong(title=title, ja=ja, year=date[:4], date=date, page_exists=False,
-                            cover=any(entry.cover for entry in entries),
+        cover = any(entry.cover for entry in entries) or _thumbinfo_is_cover(info)
+        song = VocalistSong(title=target, ja=ja, year=date[:4], date=date,
+                            page_exists=exists_page,
+                            cover=cover,
                             deleted=any(entry.deleted for entry in entries),
                             source="殿堂页（稿件核对）")
         _fill_from_hall(song, entries)
         _drop_youtube_hall(song, None, entries)
         if _red_link_falls_into_other(song):
             logging.info("殿堂页上的红链「%s」只上了YouTube的殿堂页（站上不列YouTube殿堂曲、"
-                         "「其他」栏也只收已有条目），不收", title)
+                         "「其他」栏也只收已有条目），不收", target)
             skipped_other += 1
             continue
-        used[key] = title
+        used[use_key] = target
         # `source` 最后写：`_fill_from_hall()` 会把它覆盖成「殿堂页：<页面>」
         song.source = "殿堂页（稿件核对）"
-        song.note = "；".join(filter(None, [
-            f"殿堂页（{entries[0].page}）上写着这首歌，但条目还没建（红链）、"
-            f"殿堂页也没写「歌手」；VocaDB 曲库里也查不到，按 nicovideo 稿件"
-            f"{info.get('id') or ''}（{info.get('title') or ''}）的标题/说明核到是"
-            f"{name}唱的，按原样补进来",
-            song.note]))
+        via = (f"按 nicovideo 稿件{info.get('id') or ''}（{info.get('title') or ''}）"
+               f"的标题/说明核到是{name}唱的")
+        if exists_page and target != title:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌；原曲条目「{title}」已在站上，"
+                    f"但没收录{name}这一版；VocaDB曲库里也查不到，{via}，用「{target}」补进来")
+        elif exists_page:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌；站上已经有「{title}」这个条目，"
+                    f"但还没收录{name}；VocaDB曲库里也查不到，{via}，先补进来")
+        else:
+            base = (f"殿堂页（{entries[0].page}）上写着这首歌，但条目还没建（红链）、"
+                    f"殿堂页也没写「歌手」；VocaDB 曲库里也查不到，{via}，按原样补进来")
+        origin = (f"殿堂页上写的是「{title}」，按日文原名改成「{target}」"
+                  if renamed and title != target else "")
+        cover_note = ("稿件标题/标签里写了「カバー」/「歌ってみた」，标成翻唱"
+                      if cover and not any(entry.cover for entry in entries) else "")
+        song.note = "；".join(filter(None, [base, origin, cover_note, song.note]))
         song.flag = song.note + ("" if song.year else "；取不到投稿年（拆分成年份子页时要你指定）")
         work.songs.append(song)
-        known.add(title)
+        known.add(target)
         known.add(ja)
         added += 1
+        if renamed and target != title:
+            renamed_count += 1
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
                                "year": song.year})
-    if added or skipped or skipped_other:
+    if added or skipped or skipped_other or renamed_count:
         work.summary = "；".join(filter(None, [
             work.summary,
             f"按稿件信息核出 {added} 首红链殿堂 / 传说曲" if added else "",
+            f"按日文原名改写红链 {renamed_count} 条" if renamed_count else "",
             f"还有{skipped}首红链没核（`vocalist_thumbinfo_limit`调大再跑一次）" if skipped else "",
             f"另有 {skipped_other} 首红链只上了 YouTube 殿堂页，站上不列、未收"
             if skipped_other else ""]))
@@ -2934,6 +3082,153 @@ def _hall_singers(value: str) -> Tuple[str, ...]:
     text = re.sub(r"\[\[([^\]]*)\]\]", r"\1", text)
     return tuple(part.strip() for part in re.split(r"[、,，/&＋+]", text) if part.strip())
 
+
+def _looks_japanese_title(text: str) -> bool:
+    """这个标题看起来像日文原名吗？有假名 → 像；纯汉字 → 不像。
+
+    实测（用户 2026-12-15 的 `NEUTRINO殿堂曲` 红链）：`红辣椒`、`苹果颂`、`产地危机`、
+    `辻野朱里的阿姨洗铁路`、`切蜂草★` 全是汉字（没有假名），不能拿去当日文原名；
+    `まわすんごのうた`、`ゲッダんご`、`深紅` 里 `深紅` 也是纯汉字但它是 VocaDB 给的原名。
+    所以这里只回答「可信不可信」，改名与否在 `_red_link_names()` 里定。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return True
+    if KANA_RE.search(raw):
+        return True
+    return not HAN_RE.search(raw)
+
+
+def _is_suspect_wiki_target(title: str) -> bool:
+    """不可靠的红链目标：`Get_Down舞`（下划线）、`崖上的波妞#相关音乐`（锚点）、
+    `红辣椒(歌曲)` / `青鸟(火影忍者)`（原曲消歧义括号）。"""
+    return bool(SUSPECT_TARGET_RE.search(str(title or "")))
+
+
+def _red_link_bucket_key(entry: HallEntry) -> Tuple[str, str]:
+    """红链分桶键：优先用 PV 编号，不按条目名合并。
+
+    用户 2026-12-15：`NEUTRINO殿堂曲` 里 `吃苹果之歌` 被三首不同的二创共用、
+    `我们曾如此亲密地在一起` 被两首共用 —— 只按 `entry.title` 分桶时它们被并成一条、
+    只剩最后一个名字。同一首换个写法（`卑怯战队UROTANDA` / `卑怯戰隊UROTANDA`）PV 相同，
+    仍然落进同一桶；没给 PV 的只能退回按名字分。
+    """
+    videos = _entry_videos(entry)
+    if videos:
+        return (videos[0][0], videos[0][1])
+    return ("", str(entry.title or "").strip())
+
+
+def _red_link_key_title(key, entries: Sequence[HallEntry]) -> str:
+    """分桶键 → 条目名（兼容旧调用里 `Dict[str, List[HallEntry]]` 的写法）。"""
+    if isinstance(key, tuple):
+        return str(entries[0].title or "").strip() if entries else ""
+    return str(key)
+
+
+def _red_link_names(entry: HallEntry, real_ja: str, exists_page: bool,
+                    fallback_ja: str = "") -> Tuple[str, str, bool]:
+    """定红链的「目标条目」与「显示名」→ `(title, ja, 是否按日文原名改写了)`。
+
+    * 殿堂页的 `[[A|B]]`：A 是条目名（常指向原曲页 / 外站格式）、B 是显示名；
+    * `real_ja`：从 VocaDB 曲库或 nicovideo 稿件核到的**真实日文原名**（最可靠）；
+    * 站上已有条目（`exists_page`）：同曲翻唱（`[[剪切线]](翻)`）保留原条目链接、显示名
+      用日文原名；若 B 是另一首填词二创（`[[吃苹果之歌|まわすんごのうた]]`）或条目名本身
+      不可靠（`红辣椒(歌曲)` / `Get_Down舞`），用日文原名做独立红链；
+    * 站上没有条目：`entry.title` 是中文名 / 不可靠格式、而拿到了日文原名 → 直接
+      `[[日文原名]]`（不再生成 `[[Get_Down舞|辻野朱里的阿姨洗铁路]]` 这种）。
+    """
+    title = str(entry.title or "").strip()
+    ja = str(entry.ja or "").strip()
+    real = str(real_ja or "").strip()
+    fallback = str(fallback_ja or "").strip()
+    other = ja if ja and ja != title else ""
+    suspect = _is_suspect_wiki_target(title)
+    chinese = not _looks_japanese_title(title)
+    other_japanese = bool(other) and _looks_japanese_title(other)
+    if exists_page and not suspect:
+        if not other:
+            # 同曲翻唱（`[[剪切线]](翻)`）：站上已有原曲条目 —— 保留链接目标，别把已有条目
+            # 拆成红链；显示名优先用真实日文原名
+            return title, real or fallback or ja or title, False
+        if real and real != title:
+            # 另一首填词二创，且 VocaDB / 稿件核到了它自己的日文原名
+            # （`[[吃苹果之歌|まわすんごのうた]]`）：原曲条目在站上，但这是独立的歌，
+            # 用日文原名做独立红链（用户 2026-12-15 方案 A）。`深紅` 这种纯汉字原名
+            # 也算（`深红`→`深紅` 实测）
+            return real, real, True
+        if other_japanese:
+            # 稿件 / VocaDB 没给出原名时，殿堂页的二创显示名本身就是日文原名
+            return other, real or other, other != title
+        # 二创显示名是中文、又核不到日文原名（`[[吃苹果之歌|brikas之歌]]`）：目标仍挂
+        # 原曲条目、显示名写二创名（与旧 MEIKO 输出 `[[把你给MIKUMIKU掉|把你给MEIKOMEIKO掉]]*` 一致）
+        return title, fallback or real or other or ja or title, False
+    if exists_page and suspect:
+        # 条目名不可靠（`红辣椒(歌曲)`）：有日文原名就用日文原名独立成条
+        if real and real != title:
+            return real, real, True
+        if other_japanese:
+            return other, real or fallback or other, other != title
+        shown = ja if _looks_japanese_title(ja) else (real or fallback or title)
+        return title, shown, False
+    if real and real != title:
+        # 站上没有条目：真实日文原名优先（`[[ゲッダんご]]`、`[[かんきのうた]]`、`[[深紅]]`）
+        return real, real, True
+    if other_japanese and (suspect or chinese):
+        return other, real or other, other != title
+    shown = ja if _looks_japanese_title(ja) else (real or fallback or title)
+    return title, shown, False
+
+
+def _thumbinfo_is_cover(info: dict) -> bool:
+    """稿件标题 / 标签里写着「カバー」「歌ってみた」→ 翻唱（殿堂页漏标 `(翻)` 时靠它）。"""
+    text = " ".join([str((info or {}).get("title") or ""),
+                     str((info or {}).get("tags") or "")])
+    return bool(THUMBINFO_COVER_RE.search(text))
+
+
+def audit_red_links(work: VocalistWork) -> List[dict]:
+    """红链审计（保存 / 提交前用）→ `[{'title','ja','problem'}]`。
+
+    用户 2026-12-15（反馈截图「没校对啊这都」）：生成结果里还剩这些可疑东西时，
+    界面要拦一下、列出来让人去复核：
+    * 红链目标带下划线 / 锚点 / 原曲消歧义括号（`Get_Down舞`、`崖上的波妞#相关音乐`）；
+    * 红链名里没有假名、全是汉字（`红辣椒`、`苹果颂`、`产地危机`）—— 多半该换成日文原名；
+    * 还在 `work.flags` 里没点过人工复核的条目。
+    """
+    # 待复核按 `(条目名, 日文名)` 认（同名二创不同版本别互相牵连）；flags 里没写日文名时才退回按名字。
+    pending_pairs = set()
+    pending_titles = set()
+    for item in (work.flags or []):
+        if not isinstance(item, dict):
+            continue
+        flag_title = str(item.get("title") or "").strip()
+        flag_ja = str(item.get("ja") or "").strip()
+        if flag_ja:
+            pending_pairs.add((flag_title, flag_ja))
+        else:
+            pending_titles.add(flag_title)
+    accepted = {tuple(item) for item in (getattr(work, "audit_ok", ()) or ())}
+    found: List[dict] = []
+    seen = set()
+    for song in work.songs or ():
+        title = str(song.title or "").strip()
+        ja = str(song.ja or "").strip()
+        key = (title, ja)
+        if key in seen or key in accepted:
+            continue
+        problems: List[str] = []
+        if not song.page_exists:
+            if _is_suspect_wiki_target(title):
+                problems.append("红链目标带下划线或锚点/消歧义括号")
+            elif not _looks_japanese_title(title) and not _looks_japanese_title(ja or title):
+                problems.append("红链名里没有假名（像是中文名）")
+        if (title, ja) in pending_pairs or title in pending_titles:
+            problems.append("还没人工复核")
+        if problems:
+            seen.add(key)
+            found.append({"title": title, "ja": ja, "problem": "；".join(problems)})
+    return found
 
 def _fill_from_hall(song: VocalistSong, entries: Sequence[HallEntry],
                     place_entries: Optional[Sequence[HallEntry]] = None) -> None:

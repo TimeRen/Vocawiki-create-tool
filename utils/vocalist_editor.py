@@ -303,6 +303,9 @@ class VocalistTemplateApi:
             "pageIndex": self._index,
             "skipped": self.skipped(self._index),
             "exists": self.existing(self._index),
+            # 保存前拦人用：红链审计（可疑目标 / 没复核的）+ 还没人工复核的条数
+            "warnings": vt.audit_red_links(self.work),
+            "unreviewedCount": len(self.work.flags or ()),
         }
 
     def preview(self, text: str) -> dict:
@@ -442,6 +445,8 @@ class VocalistTemplateApi:
             "backlinkAction": BACKLINK_ACTION,
             "backlinkSkipNote": BACKLINK_SKIP_NOTE,
             "results": results or [],
+            "warnings": vt.audit_red_links(self.work),
+            "unreviewedCount": len(self.work.flags or ()),
         }
 
     def plan_entries(self) -> List[dict]:
