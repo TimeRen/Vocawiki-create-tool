@@ -3569,3 +3569,240 @@ class ForeignNameTest(unittest.TestCase):
         self.assertEqual(0, changed)
         self.assertEqual("世界真细小", song.title)
         oembed.assert_not_called()
+
+
+class HallVersionTest(unittest.TestCase):
+    """多版本条目：殿堂页 `(5人版)` 这类版本尾注保留在显示名里（用户 2026-12-16）。
+
+    实测 MEIKO 2008 的 `卑怯戦隊うろたんだー` 有两条：`01-25 04:52` 五人版、
+    `09-18 23:34` がくぽ×ＫＡＩＴＯ＋α 翻唱；`_placements()` 以前按 `(title, ja)`
+    去重，把 09-18 整条吞了，2007 传说那行也看不到版本身份。
+    """
+
+    PAGE = (
+        "{{Temple Song\n|nnd_id = sm2129043\n|P主 = {{lj|シンP}}\n"
+        "|投稿时间 = 2008-01-25 04:52\n|曲目 = [[卑怯战队UROTANDA]](5人版)\n}}\n"
+        "{{Temple Song\n|nnd_id = sm4666952\n|P主 = kobapie\n"
+        "|投稿时间 = 2008-09-18 23:34\n|曲目 = [[卑怯战队UROTANDA]](翻)\n}}\n"
+    )
+
+    def test_version_suffixes_are_recognized(self):
+        self.assertEqual("(5人版)", vt._hall_version("[[卑怯战队UROTANDA]](5人版)"))
+        self.assertEqual(" (short ver.)", vt._hall_version("[[Nostalogic]] (short ver.)"))
+        self.assertEqual("(初版)", vt._hall_version("[[某曲]](初版)<ref>备注</ref>"))
+        self.assertEqual("(填词)", vt._hall_version("{{lj|[[某曲]]}}(填词)"))
+        self.assertEqual("", vt._hall_version("[[某曲]](翻)"))
+        self.assertEqual("", vt._hall_version("[[某曲]](livetune)"))
+        self.assertEqual("", vt._hall_version("[[某曲]]"))
+
+    def test_parse_hall_page_keeps_the_version_suffix(self):
+        entries = vt.parse_hall_page("VOCALOID殿堂曲/2008年投稿", self.PAGE)
+        self.assertEqual(2, len(entries))
+        self.assertEqual("(5人版)", entries[0].version)
+        self.assertFalse(entries[0].cover)
+        self.assertEqual("", entries[1].version)
+        self.assertTrue(entries[1].cover)
+
+    def test_red_link_display_name_keeps_the_version_suffix(self):
+        entry = vt.HallEntry("卑怯战队UROTANDA", "卑怯战队UROTANDA", vt.RANK_HALL,
+                             "niconico", "2008", version="(5人版)")
+        target, ja, renamed = vt._red_link_names(
+            entry, "卑怯戦隊うろたんだー", "卑怯战队UROTANDA", "卑怯戦隊うろたんだー")
+        self.assertEqual("卑怯战队UROTANDA", target)
+        self.assertEqual("卑怯戦隊うろたんだー(5人版)", ja)
+        self.assertFalse(renamed)
+
+    def test_placements_keep_two_versions_with_different_pvs(self):
+        base = dict(title="卑怯战队UROTANDA", ja="卑怯戦隊うろたんだー", year="2008",
+                    places=[(vt.RANK_HALL, vt.STATION_NICO)],
+                    place_years={(vt.RANK_HALL, vt.STATION_NICO): "2008"})
+        first = vt.VocalistSong(date="2008-01-25 04:52", pvs=(("niconico", "sm2129043"),),
+                                **base)
+        second = vt.VocalistSong(date="2008-09-18 23:34", pvs=(("niconico", "sm4666952"),),
+                                 cover=True, **base)
+        placements = vt._placements([first, second], year="2008")
+        items = placements[0][1][vt.STATION_NICO]
+        self.assertEqual([first, second], items)
+
+    def test_placements_still_dedupe_the_same_pv(self):
+        base = dict(title="卑怯战队UROTANDA", ja="卑怯戦隊うろたんだー", year="2008",
+                    places=[(vt.RANK_HALL, vt.STATION_NICO)],
+                    place_years={(vt.RANK_HALL, vt.STATION_NICO): "2008"})
+        first = vt.VocalistSong(date="2008-01-25 04:52", pvs=(("niconico", "sm2129043"),),
+                                **base)
+        twin = vt.VocalistSong(date="2008-01-25 04:52", pvs=(("niconico", "sm2129043"),),
+                               **base)
+        placements = vt._placements([first, twin], year="2008")
+        self.assertEqual([first], placements[0][1][vt.STATION_NICO])
+
+
+class ReviewNoiseTest(unittest.TestCase):
+    """待复核降噪（用户 2026-12-16）：日文汉字曲名 / `#` 开头 / 版括号不再误报。"""
+
+    def test_true_japanese_titles_are_not_flagged(self):
+        self.assertTrue(vt._looks_japanese_title("深紅"))
+        self.assertTrue(vt._looks_japanese_title("強軍戦歌"))
+        self.assertTrue(vt._looks_japanese_title("管理"))
+        self.assertFalse(vt._looks_japanese_title("红辣椒"))
+        self.assertFalse(vt._looks_japanese_title("brikas之歌"))
+        self.assertFalse(vt._looks_japanese_title("Get_Down舞"))
+
+    def test_hash_at_start_and_version_brackets_are_not_suspicious(self):
+        self.assertFalse(vt._is_suspect_wiki_target("#超絶KawaiiDJターン"))
+        self.assertFalse(vt._is_suspect_wiki_target("序曲(ドリンゴ食エスト)"))
+        self.assertFalse(vt._is_suspect_wiki_target("青鸟(火影忍者)"))
+        self.assertTrue(vt._is_suspect_wiki_target("红辣椒(歌曲)"))
+        self.assertTrue(vt._is_suspect_wiki_target("崖上的波妞#相关音乐"))
+        self.assertTrue(vt._is_suspect_wiki_target("Get_Down舞"))
+
+    def test_audit_skips_auto_checked_flags(self):
+        work = _work("东北切蒲英")
+        work.songs = [
+            vt.VocalistSong(title="サクラ", ja="サクラ", year="2021",
+                            places=[(vt.RANK_HALL, vt.STATION_NICO)], page_exists=False,
+                            flag="自动"),
+            vt.VocalistSong(title="深紅", ja="深紅", year="2020",
+                            places=[(vt.RANK_HALL, vt.STATION_NICO)], page_exists=False,
+                            flag="人工"),
+        ]
+        work.flags = [
+            {"title": "サクラ", "ja": "サクラ", "reason": "自动", "auto": True},
+            {"title": "深紅", "ja": "深紅", "reason": "人工", "auto": False},
+        ]
+        rows = vt.audit_red_links(work)
+        self.assertEqual([("深紅", "还没人工复核")],
+                         [(row["title"], row["problem"]) for row in rows])
+
+
+class InferCoverTest(unittest.TestCase):
+    """殿堂页漏写 `(翻)` 的翻唱：按 VocaDB 同名曲目补 `*`（用户 2026-12-16）。"""
+
+    def _work(self):
+        work = _work("东北切蒲英")
+        work.songs = []
+        work.flags = []
+        return work
+
+    def _song(self, **kw):
+        base = dict(title="好饿好饿的毛毛虫", ja="はらぺこあおむし", year="2021",
+                    date="2021-05-19", places=[(vt.RANK_LEGEND, vt.STATION_YOUTUBE)],
+                    source="殿堂页（色标核对）", page_exists=False,
+                    pvs=(("YouTube", "bcqkppqnrq4"),))
+        base.update(kw)
+        return vt.VocalistSong(**base)
+
+    def test_earlier_same_name_original_by_another_singer_is_a_cover(self):
+        work = self._work()
+        song = self._song()
+        work.songs = [song]
+        work.flags = [{"title": song.title, "ja": song.ja, "reason": "殿堂页（色标核对）"}]
+        result = {"name": "はらぺこあおむし", "songType": "Original",
+                  "singers": ("イア", "神威がくぽ"),
+                  "pvs": (("NicoNicoDouga", "sm25652427"),), "date": "2015-02-24"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[result]) as search:
+            changed = vt._infer_covers_by_song_name(work)
+        self.assertEqual(1, changed)
+        self.assertTrue(song.cover)
+        self.assertIn("更早的投稿", song.note)
+        self.assertIn("sm25652427", work.flags[0]["reason"])
+        search.assert_called_once_with("はらぺこあおむし")
+
+    def test_own_original_song_is_not_marked_as_cover(self):
+        """`トンチンカンフルエンサー` / `バイト巫女と純情アクアパッツァ`：同名曲目是她自己的原曲。"""
+        work = self._work()
+        song = self._song(title="トンチンカンフルエンサー", ja="トンチンカンフルエンサー",
+                          year="2025", date="2025-04-25",
+                          places=[(vt.RANK_HALL, vt.STATION_BILIBILI)],
+                          pvs=(("bilibili", "BV1HAWLehEuw"),))
+        work.songs = [song]
+        result = {"name": "トンチンカンフルエンサー", "songType": "Original",
+                  "singers": ("くもう", "東北きりたん"),
+                  "pvs": (("bilibili", "113004968608347"),), "date": "2025-04-25"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[result]):
+            changed = vt._infer_covers_by_song_name(work)
+        self.assertEqual(0, changed)
+        self.assertFalse(song.cover)
+
+    def test_cover_type_or_same_pv_or_later_original_is_not_inferred(self):
+        work = self._work()
+        song = self._song()
+        work.songs = [song]
+        cover_item = {"name": "はらぺこあおむし", "songType": "Cover", "singers": ("别人",),
+                      "pvs": (("NicoNicoDouga", "sm25652427"),), "date": "2015-02-24"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[cover_item]):
+            self.assertEqual(0, vt._infer_covers_by_song_name(work))
+        same_pv = {"name": "はらぺこあおむし", "songType": "Original", "singers": ("别人",),
+                   "pvs": (("YouTube", "bcqkppqnrq4"),), "date": "2015-02-24"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[same_pv]):
+            self.assertEqual(0, vt._infer_covers_by_song_name(work))
+        later = {"name": "はらぺこあおむし", "songType": "Original", "singers": ("别人",),
+                 "pvs": (("NicoNicoDouga", "sm25652427"),), "date": "2024-01-01"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[later]):
+            self.assertEqual(0, vt._infer_covers_by_song_name(work))
+        self.assertFalse(song.cover)
+
+
+    def test_kanji_only_name_is_not_inferred(self):
+        """纯汉字曲名（`星火`）同名曲目常是另一首歌，不按曲名瞎推断（MEIKO 实测）。"""
+        work = self._work()
+        song = self._song(title="星火", ja="星火", year="2026", date="2026-05-27 12:00")
+        work.songs = [song]
+        with mock.patch.object(vt.vocadb, "search_songs") as search:
+            self.assertEqual(0, vt._infer_covers_by_song_name(work))
+        search.assert_not_called()
+        self.assertFalse(song.cover)
+
+    def test_voice_bank_singer_name_blocks_inference(self):
+        """VocaDB 歌手写 `MEIKO V3 (Straight)`：同名曲目是这位歌姬自己的原曲，不标翻唱。"""
+        work = self._work()
+        work.name = "MEIKO"
+        song = self._song(title="演奏", ja="プレイオン", year="2025", date="2025-08-26 18:00")
+        work.songs = [song]
+        result = {"name": "プレイオン", "songType": "Original",
+                  "singers": ("MEIKO V3 (Straight)", "初音ミク NT (Original＋)"),
+                  "pvs": (("YouTube", "SFZ2-4M9DEk"),), "date": "2025-08-26"}
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[result]):
+            changed = vt._infer_covers_by_song_name(work)
+        self.assertEqual(0, changed)
+        self.assertFalse(song.cover)
+
+
+class YouTubeTitleTest(unittest.TestCase):
+    """YouTube 标题里的「歌：AIきりたん」标签要去掉，剩日文原名。"""
+
+    def test_singer_and_label_are_dropped(self):
+        self.assertEqual("ヒロイン育成計画",
+                         vt._foreign_title_from_youtube("【AIきりたん】ヒロイン育成計画 【HoneyWorks】"))
+        self.assertEqual("ヒロイン育成計画",
+                         vt._foreign_title_from_youtube(
+                             "ヒロイン育成計画　歌：AIきりたん（歌詞付き）"))
+
+
+class DisplayNameFromVocadbTest(unittest.TestCase):
+    """已有条目、页面名是中文 → 显示名按 VocaDB 日文原名写（用户 2026-12-16）。"""
+
+    def test_existing_page_chinese_title_gets_japanese_display(self):
+        work = _work("东北切蒲英")
+        work.songs = [vt.VocalistSong(
+            title="女主角育成计划", ja="女主角育成计划", year="2020", date="2020-02-27",
+            places=[(vt.RANK_OTHER, vt.STATION_YOUTUBE)], kind=vt.OTHER_UNHALL,
+            page_exists=True, source="殿堂页（色标核对）",
+            pvs=(("YouTube", "ro9EVlv6Nvs"),))]
+        work.flags = [{"title": "女主角育成计划", "ja": "女主角育成计划", "reason": "x"}]
+        with mock.patch.object(vt.vocadb, "search_songs", return_value=[
+                {"name": "ヒロイン育成計画", "songType": "Cover", "singers": ("HoneyWorks",),
+                 "pvs": (("YouTube", "ro9EVlv6Nvs"),), "date": "2018-11-08"}]):
+            changed = vt._fill_display_names_from_vocadb(work)
+        self.assertEqual(1, changed)
+        self.assertEqual("女主角育成计划", work.songs[0].title)
+        self.assertEqual("ヒロイン育成計画", work.songs[0].ja)
+        self.assertIn("按 VocaDB 的日文原名", work.songs[0].note)
+
+    def test_pure_kanji_japanese_title_is_left_alone(self):
+        work = _work("东北切蒲英")
+        work.songs = [vt.VocalistSong(
+            title="管理", ja="管理", year="2020", places=[(vt.RANK_OTHER, vt.STATION_YOUTUBE)],
+            kind=vt.OTHER_UNHALL, page_exists=True, source="殿堂页（色标核对）")]
+        with mock.patch.object(vt.vocadb, "search_songs") as search:
+            self.assertEqual(0, vt._fill_display_names_from_vocadb(work))
+        search.assert_not_called()

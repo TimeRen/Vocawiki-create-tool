@@ -1042,6 +1042,35 @@ def _artist_song(item: dict) -> dict:
                          for pv in item.get("pvs") or [])}
 
 
+def search_songs(query: str, limit: int = 8) -> List[dict]:
+    """按曲名在 VocaDB 上搜歌曲 → `_artist_song()` 同款字典（`songType` / `pvs` / `date`）。
+
+    给「殿堂页漏写 `(翻)`，但 VocaDB 上有更早的同名原曲」的翻唱核对用
+    （实测 `はらぺこあおむし`：原曲 123884 是 2015-02-24 的 Original，东北切蒲英版
+    2021 年才投在 YouTube，殿堂页没写 `(翻)`）。查不到返回空表；被挡时抛
+    `VocadbBlocked`，调用方当「这一步没做成」；结果按 `searches` 桶缓存。
+    """
+    wanted = str(query or "").strip()
+    if not wanted:
+        return []
+    try:
+        limit = max(1, int(limit or 0))
+    except (TypeError, ValueError):
+        limit = 8
+    cache_key = f"songs:{wanted}"
+    cached = _cache_lookup("searches", cache_key)
+    if isinstance(cached, list):
+        return [item for item in cached if isinstance(item, dict)][:limit]
+    response = vocadb_get(VOCADB_SONG_QUERY_URL, params={
+        "query": wanted, "maxResults": limit, "lang": "Default",
+        "fields": "AdditionalNames,Artists,PVs"})
+    items = response.json().get("items") or []
+    found = [_artist_song(item) for item in items if item.get("id")]
+    _load_cache()["searches"][cache_key] = {"at": time.time(), "value": found}
+    _save_cache()
+    return found[:limit]
+
+
 # 歌姬曲库的**分片缓存**：VocaDB 的 `/api/songs` 一次最多回 100 条，像「镜音铃」这种
 # 3.3 万首的歌姬一次翻完要 300 多次请求、6 分钟，中途一断整份作废（用户 2026-12-14 问
 # 「怎么读 33283 首」）。所以改成一片一片落盘：

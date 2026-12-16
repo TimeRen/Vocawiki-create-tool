@@ -1270,16 +1270,24 @@ class SubmitPanel(QtWidgets.QWidget):
             title = str(item.get("title"))
             count = int(item.get("count") or 0)
             can_fix = count > 0
-            detail = str(item.get("note") or f"{count}处{item.get('kind') or ''}")
+            kind = str(item.get("kind") or "")
+            is_cover = bool(item.get("cover"))
+            detail = str(item.get("note") or f"{count}处{kind}")
+            # 翻唱曲「加入本模板」默认不勾选（用户 2026-12-16）：翻唱曲目要不要把歌姬模板
+            # 加进条目，逐条看过再勾；「改写模板 / 移除模板调用」仍然默认勾选（现成的调用
+            # 该补 `*` / 该删还是要改）。
+            default_unchecked = is_cover and kind == "加入本模板"
             entry = QtWidgets.QListWidgetItem(
-                f"{title}（{detail}）" + ("" if can_fix else skip_note))
+                f"{title}（{detail}{'（翻唱）' if is_cover else ''}）"
+                + ("" if can_fix else skip_note))
             entry.setData(QtCore.Qt.UserRole, title)
             # 年份页上替换模板时只写这一年份的调用（`calls`）；主模板 / 全量没有这一项
             calls = item.get("calls")
             if isinstance(calls, (list, tuple)) and calls:
                 entry.setData(QtCore.Qt.UserRole + 1, [str(call) for call in calls])
             entry.setFlags(entry.flags() | QtCore.Qt.ItemIsUserCheckable)
-            entry.setCheckState(QtCore.Qt.Checked if can_fix else QtCore.Qt.Unchecked)
+            checked = can_fix and not default_unchecked
+            entry.setCheckState(QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked)
             if not can_fix:
                 entry.setFlags(entry.flags() & ~QtCore.Qt.ItemIsEnabled)
             listing.addItem(entry)

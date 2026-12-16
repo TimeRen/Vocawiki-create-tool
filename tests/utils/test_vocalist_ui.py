@@ -164,6 +164,14 @@ class VocalistPanelTest(BasePanelTest):
         self.assertEqual("紅蓮の弓矢", song.ja)
         self.assertTrue(song.cover)
 
+    def test_review_skips_auto_checked_flags(self):
+        """VocaDB 按 PV 精确核过的常规补条（`auto`）不再弹复核（用户 2026-12-16）。"""
+        self.work.flags.append({"title": "强风大背头", "ja": "強風オールバック",
+                                "reason": "VocaDB 核到", "auto": True})
+        pending = [item["song"].title for item in self.panel._pending_reviews()]
+        self.assertNotIn("强风大背头", pending)
+        self.assertEqual(["深海(たると)"], pending)
+
     def test_review_lists_suspicious_red_links_too(self):
         """带下划线的红链 / 中文红链（`Get_Down舞`、`红辣椒`）即使没进 flags 也要摆出来。"""
         self.work.songs.append(vt.VocalistSong(

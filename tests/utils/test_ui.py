@@ -3335,6 +3335,33 @@ class SubmitPanelTest(TestCase):
         self.assertEqual(QtCore.Qt.Unchecked, listing.item(1).checkState())
         dialog.deleteLater()
 
+    def test_cover_backlink_rows_are_unchecked_by_default(self):
+        """翻唱曲「加入本模板」默认不勾选（用户 2026-12-16）；原曲 / 改写模板照旧勾选。"""
+        from PyQt5 import QtCore
+        self.panel.start({"api": self.api})
+        result = {"ok": True, "message": "已提交「Template:东北切蒲英」",
+                  "backlinkTitle": "把模板加进条目",
+                  "backlinkHeader": "把 {{东北切蒲英}} 加进这些条目",
+                  "backlinkAction": "写入选中条目",
+                  "backlinks": [
+                      {"title": "はらぺこあおむし", "count": 1, "kind": "加入本模板",
+                       "note": "加入本模板", "cover": True},
+                      {"title": "書きかけ", "count": 1, "kind": "加入本模板",
+                       "note": "加入本模板", "cover": False},
+                      {"title": "已有调用", "count": 1, "kind": "改写模板",
+                       "note": "改写模板", "cover": True}]}
+        with mock.patch("PyQt5.QtWidgets.QDialog.exec_") as exec_dialog:
+            self.panel._on_submitted(result)
+        exec_dialog.assert_called_once()
+        dialog = self.panel.findChildren(QtWidgets.QDialog)[-1]
+        listing = dialog.findChildren(QtWidgets.QListWidget)[0]
+        self.assertEqual(3, listing.count())
+        self.assertIn("（翻唱）", listing.item(0).text())
+        self.assertEqual(QtCore.Qt.Unchecked, listing.item(0).checkState())
+        self.assertEqual(QtCore.Qt.Checked, listing.item(1).checkState())
+        self.assertEqual(QtCore.Qt.Checked, listing.item(2).checkState())
+        dialog.deleteLater()
+
     def test_backlink_result_lines_are_one_per_page(self):
         """用户 2026-09-29 要求：替换链入的成功提醒要一个条目一个条目的冒。"""
         from utils.ui.submit_panel import backlink_page_text

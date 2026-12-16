@@ -332,6 +332,8 @@ class VocalistPanel(QtWidgets.QWidget):
         for flag in self.work.flags or []:
             if not isinstance(flag, dict):
                 continue
+            if flag.get("auto"):
+                continue        # VocaDB 按 PV 精确核过的常规补条，不用人工复核
             song = self._song_for_flag(flag)
             if song is None or id(song) in seen:
                 continue

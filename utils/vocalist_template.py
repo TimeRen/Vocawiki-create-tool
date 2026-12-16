@@ -356,6 +356,9 @@ class HallEntry:
     color_note: str = ""
     # 这条记录的稿件被删除 / 非公开（殿堂页 `<ref>…删除…</ref>`）。
     deleted: bool = False
+    # 尾注里的版本名（`(5人版)` / `(short ver.)`）：同曲多版本（卑怯 2007 原版 /
+    # 2008 五人版 / 2008 神威版）显示名要带上它，否则两行一模一样、看不出是哪一版。
+    version: str = ""
 
     @property
     def level(self) -> int:
@@ -556,6 +559,9 @@ class VocalistSong:
     # 条目「演唱」栏里把她**只写在专辑 / 精选碟**上（`[[IA]]（IA精选碟）`）：
     # 她没给这首歌投稿 → 不算她的曲子（用户 2026-10-01 的 `夜明けと蛍`）。
     album_credit: bool = False
+    # 这首歌在殿堂页上写的 PV 编号（小写，`[(站点, 编号)]`）：同曲多版本去重
+    # （2008 五人版 / 神威版各占一行）与按曲名核对翻唱用。
+    pvs: Tuple[Tuple[str, str], ...] = ()
 
     @property
     def rank(self) -> str:
@@ -968,6 +974,7 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
         # 顶层 `|参数 =` 或换行为止）。
         raw = _take_param_value(block[value.start(1):]).strip()
         cover = bool(HALL_COVER_RE.search(raw))
+        version = _hall_version(raw)
         fake = FAKE_LINK_RE.search(raw)
         links = WIKI_LINK_RE.findall(raw)
         if fake:
@@ -997,7 +1004,8 @@ def parse_hall_page(title: str, text: str, redirect_to: str = "") -> List[HallEn
                                  singer=clean_title(singer.group(1)) if singer else "",
                                  pvs=_hall_videos(block),
                                  date=_hall_date(block), colors=colors,
-                                 color_note=color_note, deleted=_hall_deleted(block)))
+                                 color_note=color_note, deleted=_hall_deleted(block),
+                                 version=version))
     return entries
 
 
@@ -1906,6 +1914,12 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
                 extra.own_version = True
                 extra.deleted = any(entry.deleted for entry in version_entries)
                 _fill_from_hall(extra, version_entries)
+                version_note = next((entry.version for entry in version_entries
+                                     if entry.version), "")
+                if version_note:
+                    # 同曲多版本（卑怯 2008 五人版 `(5人版)` / 神威版 `(翻)`）：显示名带上
+                    # 版本尾注，否则两行都叫 `卑怯戦隊うろたんだー`、分不清是哪一版
+                    extra.ja = f"{str(extra.ja or '').rstrip()}{version_note}"
                 extra.cover = any(entry.cover for entry in version_entries) or bool(fact.cover)
                 extra.date = (_song_hall_date(version_entries)
                               or version.date or fact.date)
@@ -1921,7 +1935,7 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
                     work.flags.append({"title": extra.title, "ja": extra.ja,
                                        "reason": extra.flag, "rank": extra.rank,
                                        "station": "、".join(extra.all_stations),
-                                       "year": extra.year})
+                                       "year": extra.year, "auto": False})
                 work.songs.append(extra)
             continue
         # 「演唱」栏里认不出她，但条目的「二次创作」段落里点到她 → 收，链接挂 `#二次创作`
@@ -1976,7 +1990,7 @@ def classify(work: VocalistWork, hall_entries: Sequence[HallEntry],
         if song.flag and len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": False})
         work.songs.append(song)
     if color_counts:
         ranked = sorted(color_counts.items(), key=lambda item: (-item[1], item[0]))
@@ -2148,6 +2162,7 @@ def fill_from_vocadb(work: VocalistWork, hall_entries: Sequence[HallEntry] = (),
     added = _add_red_link_choral_songs(work, name, hall_entries, progress)   # ②
     added += fill_red_links_from_vocadb(work, hall_entries, progress)        # ③
     _fill_foreign_names(work, hall_entries, name, progress)                  # ④ bilibili / YouTube 条目的日文原名
+    _infer_covers_by_song_name(work, progress)                               # ⑤ 殿堂页漏写 (翻) 的翻唱：按曲名对 VocaDB 更早同名原曲
     return added
 
 
@@ -2248,7 +2263,7 @@ def _add_red_link_choral_songs(work: VocalistWork, name: str,
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": False})
     if added:
         logging.info("红链合唱曲里VocaDB确认有%s的%d首，已补进模板", name, added)
         work.summary = "；".join(filter(None, [work.summary, f"VocaDB 补了 {added} 首红链合唱曲"]))
@@ -2581,6 +2596,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         logging.warning("读VocaDB上「%s」的曲库失败（%s），红链殿堂 / 传说曲这一步跳过",
                         name, error)
         songs = []
+    _fill_display_names_from_vocadb(work, progress)
     matched: List[Tuple[str, List[HallEntry], dict]] = []
     by_pv: Dict[Tuple[str, str], dict] = {}
     for song in songs:
@@ -2626,6 +2642,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
             continue
         cover = any(entry.cover for entry in entries)
         cover_note = ""
+        cover_by_thumb = False
         if not cover and str(found.get("songType") or "") == "Cover":
             cover = True
             cover_note = "VocaDB上标着是翻唱（Cover），但殿堂页没写「(翻)」，补上「*」"
@@ -2639,6 +2656,7 @@ def fill_red_links_from_vocadb(work: VocalistWork,
                 info = _thumbinfo(video_id)
                 if info and _thumbinfo_is_cover(info):
                     cover = True
+                    cover_by_thumb = True
                     cover_note = "稿件标题/标签里写了「カバー」/「歌ってみた」，标成翻唱"
                     break
         date = _song_hall_date(entries) or str(found.get("date") or "")
@@ -2686,9 +2704,12 @@ def fill_red_links_from_vocadb(work: VocalistWork,
         if renamed and target != title:
             renamed_count += 1
         if len(work.flags) < MAX_FLAGS:
+            # `auto`：VocaDB 按 PV 精确命中的常规补条自动核对，不弹复核弹窗；
+            # 翻唱靠稿件推断的（cover_by_thumb）仍要人工看一眼（用户 2026-12-16：
+            # 「一些不需要人工复核的让我复核」）
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": not cover_by_thumb})
     # VocaDB 里查不到的红链（殿堂页不写歌手 + VocaDB 没记录：东北切蒲英的 NEUTRINO
     # 翻唱稿就是这种）再按 nicovideo 稿件的标题/说明核一轮。
     matched_keys = {_red_link_bucket_key(entry)
@@ -2823,7 +2844,7 @@ def _fill_red_links_from_marks(work: VocalistWork, hall_entries: Sequence[HallEn
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": False})
     if added:
         work.summary = "；".join(filter(None, [work.summary,
                                               f"按殿堂页色标 / 条目名核出 {added} 首红链殿堂 / 传说曲"]))
@@ -3082,7 +3103,7 @@ def _fill_red_links_from_thumbinfo(work: VocalistWork, buckets: Dict[object, Lis
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": False})
     if added or skipped or skipped_other or renamed_count:
         work.summary = "；".join(filter(None, [
             work.summary,
@@ -3110,6 +3131,64 @@ def _hall_singers(value: str) -> Tuple[str, ...]:
     return tuple(part.strip() for part in re.split(r"[、,，/&＋+]", text) if part.strip())
 
 
+# 简体中文专用字（日文新字体里不用这些写法）：`深紅`/`強軍戦歌` 这种纯汉字日文名
+# 不该被当成「像是中文名」（用户 2026-12-16 待复核清单审计误报）。
+SIMPLIFIED_ONLY_RE = re.compile(
+    "[们这说对时过种样么吗呢发开关战红强爱乐梦龙风门书车东电话听见觉让给带帮应该"
+    "认识语读写买卖钱银铁长间问显题类价场厂广庆苹颂产鸟苏维进莲计划]")
+# 红链目标末尾的括号注：只有括号里是「歌曲 / 翻唱 / 版本 / 原曲」这类消歧义词才算可疑
+# （`红辣椒(歌曲)`、`青鸟(火影忍者)`）；`序曲(ドリンゴ食エスト)` 的括号是曲名的一部分。
+DISAMBIG_NOTE_RE = re.compile(r"[（(]([^（）()]{1,16})[）)]$")
+DISAMBIG_WORD_RE = re.compile(r"歌曲|单曲|翻唱|版本|原曲|原版|歌手|歌姬|专辑|消歧义|音乐|作品|游戏|动画|漫画")
+# 殿堂页 `|曲目 =` 尾注里的版本名（`(5人版)`、`(short ver.)`、`(初版)`）：
+# 只认带版本特征的括号注；`(翻)` 是翻唱记号、`(livetune)` 是创作者名，都不算。
+VERSION_HINT_RE = re.compile(
+    r"版|ver\.?|Version|Remix|リミックス|MIX|ミックス|Edit|full|short|初版|完整|短|修正|重制|"
+    r"高音质|暂定|测试|通常|填词|剪辑|Acoustic|Inst|伴奏|原版|アレンジ|リアレンジ|ライブ|テイク|"
+    r"仕様|Cover|カバー", re.I)
+VERSION_SKIP_RE = re.compile(
+    r"^(翻|翻唱|カバー|歌ってみた|cover|english|eng|中文版|中国语|中国語|日本語|日语|"
+    r"歌词|歌詞|原曲|原曲版|本家)$", re.I)
+REF_NOTE_RE = re.compile(r"<ref\b[^>]*>.*?</ref>|<ref\b[^>]*/\s*>", re.S | re.I)
+
+
+def _strip_refs(text: str) -> str:
+    """去掉页面里的 `<ref>…</ref>` 脚注（版本尾注只在正文里找）。"""
+    return REF_NOTE_RE.sub(" ", str(text or ""))
+
+
+def _hall_version(raw: str) -> str:
+    """殿堂页 `|曲目 =` 尾注里的版本名 → `" (5人版)"` / `"(5人版)"` / `" (short ver.)"`。
+
+    实测 `VOCALOID殿堂曲/2008年投稿`：`[[卑怯战队UROTANDA]](5人版)`、
+    `[[卑怯战队UROTANDA]](翻)`（翻唱记号不算版本）；`Nostalogic` 写作
+    `[[Nostalogic]] (short ver.)`。返回时保留括号前的原空格，显示名直接拼上去。
+    """
+    text = _strip_refs(raw)
+    text = re.sub(r"\{\{[^{}]*\}\}", " ", text)
+    text = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", text)
+    text = re.sub(r"\[\[([^\]]*)\]\]", r"\1", text)
+    text = text.rstrip().rstrip("*").strip()
+    for match in reversed(list(re.finditer(r"([ \t]*)([（(]([^（）()]{1,24})[）)])", text))):
+        content = match.group(3).strip()
+        if VERSION_SKIP_RE.match(content):
+            continue
+        if VERSION_HINT_RE.search(content):
+            return f"{match.group(1)}{match.group(2)}"
+    return ""
+
+
+def _with_version(entry: HallEntry, display: str) -> str:
+    """显示名末尾带上殿堂页的版本尾注（`卑怯戦隊うろたんだー` → `卑怯戦隊うろたんだー(5人版)`）。"""
+    suffix = str(getattr(entry, "version", "") or "")
+    base = str(display or "").rstrip()
+    if not suffix or not base:
+        return base
+    if base.endswith(suffix.strip()):
+        return base
+    return f"{base}{suffix}"
+
+
 def _looks_japanese_title(text: str) -> bool:
     """这个标题看起来像日文原名吗？有假名 → 像；纯汉字 → 不像。
 
@@ -3123,13 +3202,33 @@ def _looks_japanese_title(text: str) -> bool:
         return True
     if KANA_RE.search(raw):
         return True
-    return not HAN_RE.search(raw)
+    if SIMPLIFIED_ONLY_RE.search(raw):
+        return False
+    if HAN_RE.search(raw) and re.search(r"[A-Za-z]", raw):
+        return False                  # 汉字+拉丁混写（`brikas之歌`）就是中文名
+    # 纯汉字、没有简体中文专用字：按日文汉字曲名看待（`深紅` / `強軍戦歌` 不该被当成
+    # 「中文名」；`红辣椒` / `青鸟` / `女主角育成计划` 这类有简体字才算中文）。
+    return True
 
 
 def _is_suspect_wiki_target(title: str) -> bool:
     """不可靠的红链目标：`Get_Down舞`（下划线）、`崖上的波妞#相关音乐`（锚点）、
-    `红辣椒(歌曲)` / `青鸟(火影忍者)`（原曲消歧义括号）。"""
-    return bool(SUSPECT_TARGET_RE.search(str(title or "")))
+    `红辣椒(歌曲)`（原曲消歧义括号）。
+
+    两个审计误报要放过（用户 2026-12-16 待复核清单）：`#超絶KawaiiDJターン` 的 `#`
+    在第一个字符（标题本身就这么写，不是锚点）；`序曲(ドリンゴ食エスト)` 的括号是
+    曲名的一部分（括号里不是「歌曲 / 翻唱 / 版本」这类消歧义词）。`青鸟(火影忍者)`
+    也一样放过 —— 按 VocaDB 核到日文原名后会改名，不用在审计里重复报。
+    """
+    raw = str(title or "").strip()
+    if not raw:
+        return False
+    if "_" in raw:
+        return True
+    if "#" in raw[1:]:
+        return True
+    match = DISAMBIG_NOTE_RE.search(raw)
+    return bool(match and DISAMBIG_WORD_RE.search(match.group(1)))
 
 
 def _red_link_bucket_key(entry: HallEntry) -> Tuple[str, str]:
@@ -3177,34 +3276,34 @@ def _red_link_names(entry: HallEntry, real_ja: str, exists_page: bool,
         if not other:
             # 同曲翻唱（`[[剪切线]](翻)`）：站上已有原曲条目 —— 保留链接目标，别把已有条目
             # 拆成红链；显示名优先用真实日文原名
-            return title, real or fallback or ja or title, False
+            return title, _with_version(entry, real or fallback or ja or title), False
         if real and real != title:
             # 另一首填词二创，且 VocaDB / 稿件核到了它自己的日文原名
             # （`[[吃苹果之歌|まわすんごのうた]]`）：原曲条目在站上，但这是独立的歌，
             # 用日文原名做独立红链（用户 2026-12-15 方案 A）。`深紅` 这种纯汉字原名
             # 也算（`深红`→`深紅` 实测）
-            return real, real, True
+            return real, _with_version(entry, real), True
         if other_japanese:
             # 稿件 / VocaDB 没给出原名时，殿堂页的二创显示名本身就是日文原名
-            return other, real or other, other != title
+            return other, _with_version(entry, real or other), other != title
         # 二创显示名是中文、又核不到日文原名（`[[吃苹果之歌|brikas之歌]]`）：目标仍挂
         # 原曲条目、显示名写二创名（与旧 MEIKO 输出 `[[把你给MIKUMIKU掉|把你给MEIKOMEIKO掉]]*` 一致）
-        return title, fallback or real or other or ja or title, False
+        return title, _with_version(entry, fallback or real or other or ja or title), False
     if exists_page and suspect:
         # 条目名不可靠（`红辣椒(歌曲)`）：有日文原名就用日文原名独立成条
         if real and real != title:
-            return real, real, True
+            return real, _with_version(entry, real), True
         if other_japanese:
-            return other, real or fallback or other, other != title
+            return other, _with_version(entry, real or fallback or other), other != title
         shown = ja if _looks_japanese_title(ja) else (real or fallback or title)
-        return title, shown, False
+        return title, _with_version(entry, shown), False
     if real and real != title:
         # 站上没有条目：真实日文原名优先（`[[ゲッダんご]]`、`[[かんきのうた]]`、`[[深紅]]`）
-        return real, real, True
+        return real, _with_version(entry, real), True
     if other_japanese and (suspect or chinese):
-        return other, real or other, other != title
+        return other, _with_version(entry, real or other), other != title
     shown = ja if _looks_japanese_title(ja) else (real or fallback or title)
-    return title, shown, False
+    return title, _with_version(entry, shown), False
 
 
 def _thumbinfo_is_cover(info: dict) -> bool:
@@ -3304,6 +3403,10 @@ def _foreign_title_from_youtube(title: str) -> str:
     也有 `はらぺこあおむし(AIきりたん) 赤ちゃん泣き止む`（歌姬括注 + 说明）。
     """
     value = str(title or "").strip()
+    value = re.sub(r"^\s*【[^】]*】\s*", "", value)
+    value = re.sub(r"\s*【[^】]*】\s*$", "", value)
+    value = re.sub(r"^\s*\[[^\]]*\]\s*", "", value)
+    value = re.sub(r"\s*\[[^\]]*\]\s*$", "", value)
     value = re.split(r"\s*歌\s*[:：]", value)[0].strip()
     value = re.sub(r"[（(][^（()）]*(?:歌詞|合唱|カバー|cover|AI|カラオケ|オフボーカル)[^（()）]*[）)]",
                    "", value, flags=re.IGNORECASE)
@@ -3566,6 +3669,140 @@ def _fill_foreign_names(work: VocalistWork, hall_entries: Sequence[HallEntry],
     return changed
 
 
+def _fill_display_names_from_vocadb(work: VocalistWork, progress=None) -> int:
+    """已有条目、但链接显示名还是中文：按 VocaDB 核到日文原名 → 目标不动、显示名写日文。
+
+    实测东北切蒲英「其他」栏的 `[[女主角育成计划]]`（页面就是中文名、没有 `{{标题替换}}`）：
+    VocaDB 上是 `ヒロイン育成計画`（273584，YouTube PV `ro9EVlv6Nvs` 与条目一致）。
+    只在页面确实存在、日文名还是中文（`_looks_japanese_title` 为假）时去查；
+    查到同名且 PV 对得上的日文原名才改；`管理` / `新生` 这种日文汉字曲名不动。
+    """
+    changed = 0
+    for song in work.songs or ():
+        if not song.page_exists:
+            continue
+        title = str(song.title or "").strip()
+        ja = str(song.ja or "").strip()
+        if not title or (ja and ja != title):
+            continue
+        if _looks_japanese_title(ja or title):
+            continue
+        try:
+            results = vocadb.search_songs(title)
+        except Exception as error:                    # noqa: BLE001 - 被挡 / 网络失败都不该打断生成
+            logging.warning("VocaDB按曲名核对「%s」的日文名失败：%s", title, error)
+            return changed
+        pv_ids = {str(pv).strip().lower() for _station, pv in (song.pvs or ())}
+        picked = ""
+        for item in results or ():
+            name = str(item.get("name") or "").strip()
+            if not name or name == title or not _looks_japanese_title(name):
+                continue
+            item_pvs = {str(pv).strip().lower() for _service, pv in item.get("pvs") or ()}
+            if pv_ids and item_pvs and not (pv_ids & item_pvs):
+                continue                              # PV 对不上：不是这首歌
+            picked = name
+            break
+        if not picked:
+            continue
+        note = f"条目名是中文、页面也没写日文名；按 VocaDB 的日文原名把显示名写成「{picked}」"
+        song.ja = picked
+        song.note = "；".join(filter(None, [song.note, note]))
+        song.flag = "；".join(filter(None, [song.flag, note]))
+        changed += 1
+        logging.info("已有条目「%s」显示名按VocaDB写「%s」", title, picked)
+    if changed:
+        work.summary = "；".join(filter(None, [work.summary,
+                                              f"已有条目补日文显示名 {changed} 条"]))
+    return changed
+
+
+# 殿堂页漏写 `(翻)` 的翻唱只在这两条路（色标 / 稿件）补出来的红链里查；VocaDB 那条路已按 PV 核过。
+COVER_NAME_SOURCES = ("殿堂页（色标核对）", "殿堂页（稿件核对）")
+
+
+def _singer_mentioned(singers: Sequence[str], wanted: str) -> bool:
+    """`singers` 里有没有这位歌姬 —— 也认 VocaDB 的声库写法（`MEIKO V3 (Straight)`）。
+
+    `_singer_matches()` 会去掉括号，但留下 `V3`（`MEIKO V3`），对不上 `MEIKO`；
+    翻唱推断要防「同名曲目就是她自己的原曲」（实测 MEIKO 的 `プレイオン`：
+    VocaDB 同名 Original 的歌手写着 `MEIKO V3 (Straight)`），所以再按首个词对一遍。
+    """
+    if _singer_matches(tuple(singers or ()), wanted):
+        return True
+    key = _singer_key(wanted)
+    if not key:
+        return False
+    for name in singers or ():
+        other = _singer_key(name)
+        if other == key or other.startswith(key + " ") or other.startswith(key + "　"):
+            return True
+    return False
+
+
+def _infer_covers_by_song_name(work: VocalistWork, progress=None) -> int:
+    """殿堂页漏写 `(翻)` 的翻唱：按曲名去 VocaDB 对「更早的同名原曲」→ 补 `*`。
+
+    实测东北切蒲英 `はらぺこあおむし`（YouTube 2021-05-19，殿堂页写 `好饿好饿的毛毛虫`
+    没带 `(翻)`）：VocaDB 同名曲目 123884 是 2015-02-24 的 Original（原稿 PV
+    sm25652427），同名、原曲更早、PV 对不上 → 这首是翻唱，模板里要写 `*`。
+    只在色标 / 稿件路补进来的红链上查；VocaDB 上同名曲目本身是 Cover、没有 PV 或
+    原曲不比这首早时不动（防误标）。`早過ぎたラブロマンス` 这类 VocaDB 按 PV 命中的
+    原曲不在此列（source 是 VocaDB 核对）。
+    """
+    changed = 0
+    for song in work.songs or ():
+        if song.cover or str(song.source or "") not in COVER_NAME_SOURCES:
+            continue
+        query = str(song.ja or song.title or "").strip()
+        if not query or not KANA_RE.search(query):
+            # 曲名里没有假名（`星火` 这种纯汉字）：VocaDB 同名曲目很可能是另一首无关的歌
+            # （实测 MEIKO 的 `星火` 是 2026 合唱曲 `SPARK`，VocaDB 另有一首 2024 年别人
+            # 的 `星火`），不按曲名瞎推断；要不要标 `*` 留给人复核
+            continue
+        try:
+            results = vocadb.search_songs(query)
+        except Exception as error:                    # noqa: BLE001 - 被挡 / 网络失败都不该打断生成
+            logging.warning("VocaDB按曲名核对「%s」的翻唱失败：%s", query, error)
+            return changed
+        same = [item for item in results or ()
+                if title_match_key(str(item.get("name") or "")) == title_match_key(query)]
+        if not same:
+            continue
+        if any(str(item.get("songType") or "") == "Cover" for item in same):
+            continue                                  # 同名曲目本身就是翻唱：不推断
+        if any(_singer_mentioned(tuple(item.get("singers") or ()), str(work.name or ""))
+               for item in same):
+            continue                                  # 同名曲目就是这位歌姬自己的原曲：不推断
+        pv_ids = {str(pv).strip().lower() for _station, pv in (song.pvs or ())}
+        result_pvs = {str(pv).strip().lower() for item in same
+                      for _service, pv in item.get("pvs") or ()}
+        if pv_ids and result_pvs and pv_ids & result_pvs:
+            continue                                  # 同一个 PV：就是这首歌本身
+        original = min((str(item.get("date") or "") for item in same if item.get("date")),
+                       default="")
+        if not original or not song.date or original >= song.date:
+            continue                                  # 原曲不比这首早：不推断
+        song.cover = True
+        changed += 1
+        logging.info("同名原曲判为翻唱：%s（%s）", song.title, query)
+        note = (f"VocaDB 上同名曲目是更早的投稿（{original}，原稿PV "
+                f"{'、'.join(sorted(result_pvs)) or '缺'}），这首是翻唱，补上「*」")
+        song.note = "；".join(filter(None, [song.note, note]))
+        song.flag = "；".join(filter(None, [song.flag, note]))
+        for flag in work.flags or ():
+            if not isinstance(flag, dict):
+                continue
+            if str(flag.get("title") or "") == song.title \
+                    and str(flag.get("ja") or "") in (song.ja, ""):
+                flag["reason"] = "；".join(filter(None, [str(flag.get("reason") or ""), note]))
+                break
+    if changed:
+        work.summary = "；".join(filter(None, [work.summary,
+                                              f"按同名原曲补翻唱标记 {changed} 条"]))
+    return changed
+
+
 def audit_red_links(work: VocalistWork) -> List[dict]:
     """红链审计（保存 / 提交前用）→ `[{'title','ja','problem'}]`。
 
@@ -3581,6 +3818,8 @@ def audit_red_links(work: VocalistWork) -> List[dict]:
     for item in (work.flags or []):
         if not isinstance(item, dict):
             continue
+        if item.get("auto"):
+            continue                      # VocaDB 按 PV 精确核过的常规补条，不用再列进审计
         flag_title = str(item.get("title") or "").strip()
         flag_ja = str(item.get("ja") or "").strip()
         if flag_ja:
@@ -3677,6 +3916,9 @@ def _fill_from_hall(song: VocalistSong, entries: Sequence[HallEntry],
         if any(entry.cover for entry in entries):
             song.cover = True
             song.note = "；".join(filter(None, [song.note, "站上标了「翻唱」，曲目后面要写 `*`"]))
+    videos = tuple(sorted({video for entry in entries for video in _entry_videos(entry)}))
+    if videos:
+        song.pvs = videos
 
 
 def _fill_other(song: VocalistSong, fact: Optional[SongFact],
@@ -3692,6 +3934,9 @@ def _fill_other(song: VocalistSong, fact: Optional[SongFact],
     song.places = [(RANK_OTHER, station) for station in STATIONS if station in stations]
     song.kind = OTHER_YOUTUBE if stations == [STATION_YOUTUBE] else OTHER_UNHALL
     song.source = "分类"
+    if entries:
+        song.pvs = tuple(sorted({video for entry in entries
+                                 for video in _entry_videos(entry)}))
 
 
 def _levels_of(fact: Optional[SongFact]) -> Dict[str, int]:
@@ -4001,8 +4246,14 @@ def prepare_work(name: str, split: bool = False, progress=None,
     if vocadb:
         # 红链：去 VocaDB 补投稿年 / 核红链合唱曲的歌姬名单（用户 2026-10-01）
         fill_from_vocadb(work, hall_entries, progress)
+    extra = str(work.summary or "").strip()
+    flags = [flag for flag in work.flags or () if isinstance(flag, dict)]
+    manual = sum(1 for flag in flags if not flag.get("auto"))
+    auto = len(flags) - manual
     work.summary = (f"{len(titles)} 首曲子 · 殿堂页 {len(hall_pages)} 个 · "
-                    f"{len(hall_entries)} 条殿堂记录 · {len(work.flags)} 条待复核")
+                    f"{len(hall_entries)} 条殿堂记录 · 需人工复核 {manual} 条（已自动核对 {auto} 条）")
+    if extra:
+        work.summary = "；".join([work.summary, extra])
     logging.info("「%s」：%s", name, work.summary)
     return work
 
@@ -4528,7 +4779,7 @@ def _merge_existing_songs(work: VocalistWork, texts: Dict[str, str],
         if len(work.flags) < MAX_FLAGS:
             work.flags.append({"title": song.title, "ja": song.ja, "reason": song.flag,
                                "rank": song.rank, "station": "、".join(song.all_stations),
-                               "year": song.year})
+                               "year": song.year, "auto": False})
     # 翻唱曲：把既有页面里校对过的位置**整束**收下（`鸟之诗` 那种一页挂两栏的别只留一条）
     for song in covers:
         _adopt_existing_places(song, adopted.get(id(song), []))
@@ -4855,7 +5106,9 @@ def _placements(songs: Sequence[VocalistSong], year: str = "", until: str = ""
             # 同一个格子里同一首歌只列一次（同名同显示名算同一首）—— 站上出现过重复
             # （用户 2026-10-01 手工删过 `Template:IA/2012` 里重复的 `视力检查`），
             # 这里兜一道底，别再让它冒出来。
-            if not any(item.title == song.title and item.ja == song.ja for item in items):
+            if not any(item.title == song.title and item.ja == song.ja
+                       and (not item.pvs or not song.pvs or item.pvs == song.pvs)
+                       for item in items):
                 items.append(song)
     result = [(rank, buckets.pop(rank)) for rank in RANK_ORDER if rank in buckets]
     result += [(rank, items) for rank, items in buckets.items()]   # 用户手改的栏名也别丢

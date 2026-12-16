@@ -176,6 +176,38 @@ class MultiPageApiTest(unittest.TestCase):
         self.assertIn("红链目标", context["warnings"][0]["problem"])
         self.assertIn("还没人工复核", context["warnings"][0]["problem"])
 
+    def test_context_unreviewed_count_ignores_auto_checked_flags(self):
+        """VocaDB 按 PV 精确核过的常规补条（`auto`）不算「待人工复核」（用户 2026-12-16）。"""
+        self.work.flags.append({"title": "2代目閻魔", "ja": "2代目閻魔", "reason": "自动",
+                                "auto": True})
+        self.work.flags.append({"title": "旧曲", "ja": "旧曲", "reason": "色标", "auto": False})
+        with mock.patch.object(ve.wiki_api, "article_url", return_value="https://x/T"), \
+                mock.patch.object(ve.wiki_api, "origin", return_value="https://voca.wiki/"):
+            context = self.api.get_context()
+        self.assertEqual(1, context["unreviewedCount"])
+
+    def test_plan_entries_marks_cover_songs(self):
+        """翻唱曲的回写项带 `cover`：提交页据此把「加入本模板」默认不勾选。"""
+        self.work.songs[0].cover = True
+        with mock.patch.object(ve.wiki_api, "fetch_pages_text", return_value={
+                "重音Teto": "{{重音Teto}}\n",
+                "2代目閻魔": "{{VOCALOID Songbox}}\n",
+                "テトリス": "{{VOCALOID Songbox}}\n",
+                "旧曲": "{{VOCALOID Songbox}}\n"}):
+            entries = {item["title"]: item for item in self.api.plan_entries()}
+        self.assertTrue(entries["2代目閻魔"]["cover"])
+        self.assertEqual("加入本模板", entries["2代目閻魔"]["kind"])
+        self.assertFalse(entries["テトリス"]["cover"])
+
+    def test_replace_entries_marks_cover_songs(self):
+        self.work.songs[0].cover = True
+        with mock.patch.object(ve.wiki_api, "fetch_pages_text", return_value={
+                "2代目閻魔": "{{VOCALOID Songbox}}\n",
+                "テトリス": "{{VOCALOID Songbox}}\n"}):
+            entries = {item["title"]: item for item in self.api.replace_entries("")}
+        self.assertTrue(entries["2代目閻魔"]["cover"])
+        self.assertFalse(entries["テトリス"]["cover"])
+
     def test_select_switches_the_page_and_its_text(self):
         text = self.api.select(2)
         self.assertIn("2024年歌曲", text or "")

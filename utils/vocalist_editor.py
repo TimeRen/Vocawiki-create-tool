@@ -45,6 +45,20 @@ BACKLINK_ACTION = "写入选中条目"
 BACKLINK_SKIP_NOTE = " —— 跳过"
 
 
+def _unreviewed_count(work) -> int:
+    """还要人工复核的条目数：`work.flags` 里排掉 `auto`（VocaDB 按 PV 精确核过的常规补条）。"""
+    return sum(1 for flag in (getattr(work, "flags", None) or ())
+               if not (isinstance(flag, dict) and flag.get("auto")))
+
+
+def _mark_covers(entries, work) -> None:
+    """给回写名单标上 `cover`：这一行是不是翻唱曲（翻唱「加入本模板」默认不勾选）。"""
+    titles = {str(song.title or "") for song in (getattr(work, "songs", None) or ())
+              if song.cover}
+    for item in entries:
+        item["cover"] = str(item.get("title") or "") in titles
+
+
 def template_title(name: str) -> str:
     """`歌爱雪` → `Template:歌爱雪`（已经带前缀的原样返回）。"""
     value = str(name or "").strip()
@@ -305,7 +319,7 @@ class VocalistTemplateApi:
             "exists": self.existing(self._index),
             # 保存前拦人用：红链审计（可疑目标 / 没复核的）+ 还没人工复核的条数
             "warnings": vt.audit_red_links(self.work),
-            "unreviewedCount": len(self.work.flags or ()),
+            "unreviewedCount": _unreviewed_count(self.work),
         }
 
     def preview(self, text: str) -> dict:
@@ -446,7 +460,7 @@ class VocalistTemplateApi:
             "backlinkSkipNote": BACKLINK_SKIP_NOTE,
             "results": results or [],
             "warnings": vt.audit_red_links(self.work),
-            "unreviewedCount": len(self.work.flags or ()),
+            "unreviewedCount": _unreviewed_count(self.work),
         }
 
     def plan_entries(self) -> List[dict]:
@@ -501,6 +515,7 @@ class VocalistTemplateApi:
             else:
                 entries.append({"title": title, "count": 1, "kind": "加入本模板",
                                 "note": "加入本模板"})
+        _mark_covers(entries, self.work)
         return entries
 
     def replace_entries(self, page: str = "") -> List[dict]:
@@ -550,6 +565,7 @@ class VocalistTemplateApi:
                 entries.append({"title": link, "count": 1, "kind": "加入本模板",
                                 "note": "加入本模板",
                                 "calls": list(calls)})
+        _mark_covers(entries, self.work)
         return entries
 
     def _titles(self) -> List[str]:
